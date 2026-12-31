@@ -43,10 +43,10 @@ class BroAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {}
 
-    /** সার্ভিস ডিসকানেক্ট হলে ইনস্ট্যান্স মুছে ফেলা। */
-    override fun onServiceDisconnected() {
-        super.onServiceDisconnected()
+    /** সার্ভিস বন্ধ হলে ইনস্ট্যান্স মুছে ফেলা। */
+    override fun onUnbind(intent: android.content.Intent?): Boolean {
         instance = null
+        return super.onUnbind(intent)
     }
 
     /** একটি স্ট্রোকের গেসচার বানায়। */

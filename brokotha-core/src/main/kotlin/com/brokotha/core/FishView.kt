@@ -102,9 +102,9 @@ class FishView @JvmOverloads constructor(
         // Lej (pichone, wag kore).
         val tail = Path().apply {
             moveTo(-len * 0.34f, 0f)
-            quadraticTo(-len * 0.58f, -bodyH * 0.55f + wag * bodyH * 0.22f, -len * 0.62f, -bodyH * 0.62f + wag * bodyH * 0.3f)
-            quadraticTo(-len * 0.5f, wag * bodyH * 0.18f, -len * 0.62f, bodyH * 0.62f + wag * bodyH * 0.3f)
-            quadraticTo(-len * 0.58f, bodyH * 0.55f + wag * bodyH * 0.22f, -len * 0.34f, 0f)
+            quadTo(-len * 0.58f, -bodyH * 0.55f + wag * bodyH * 0.22f, -len * 0.62f, -bodyH * 0.62f + wag * bodyH * 0.3f)
+            quadTo(-len * 0.5f, wag * bodyH * 0.18f, -len * 0.62f, bodyH * 0.62f + wag * bodyH * 0.3f)
+            quadTo(-len * 0.58f, bodyH * 0.55f + wag * bodyH * 0.22f, -len * 0.34f, 0f)
             close()
         }
         canvas.drawPath(tail, finPaint)
@@ -125,9 +125,9 @@ class FishView @JvmOverloads constructor(
             val sx = -len * 0.12f + i * len * 0.2f
             val stripe = Path().apply {
                 moveTo(sx, -bodyH * 0.55f)
-                quadraticTo(sx + len * 0.07f, 0f, sx, bodyH * 0.55f)
+                quadTo(sx + len * 0.07f, 0f, sx, bodyH * 0.55f)
                 lineTo(sx + len * 0.09f, bodyH * 0.55f)
-                quadraticTo(sx + len * 0.16f, 0f, sx + len * 0.09f, -bodyH * 0.55f)
+                quadTo(sx + len * 0.16f, 0f, sx + len * 0.09f, -bodyH * 0.55f)
                 close()
             }
             canvas.drawPath(stripe, stripePaint)
@@ -137,8 +137,8 @@ class FishView @JvmOverloads constructor(
         // Pither pakhna.
         val dorsal = Path().apply {
             moveTo(-len * 0.18f, -bodyH * 0.42f)
-            quadraticTo(len * 0.02f, -bodyH * 0.85f, len * 0.16f, -bodyH * 0.4f)
-            quadraticTo(len * 0.0f, -bodyH * 0.3f, -len * 0.18f, -bodyH * 0.42f)
+            quadTo(len * 0.02f, -bodyH * 0.85f, len * 0.16f, -bodyH * 0.4f)
+            quadTo(len * 0.0f, -bodyH * 0.3f, -len * 0.18f, -bodyH * 0.42f)
             close()
         }
         canvas.drawPath(dorsal, finPaint)
@@ -146,8 +146,8 @@ class FishView @JvmOverloads constructor(
         // Pasher pakhna (dol khay).
         val sideFin = Path().apply {
             moveTo(len * 0.02f, bodyH * 0.12f)
-            quadraticTo(-len * 0.16f, bodyH * (0.42f + wag * 0.1f), -len * 0.2f, bodyH * (0.6f + wag * 0.12f))
-            quadraticTo(-len * 0.02f, bodyH * 0.52f, len * 0.1f, bodyH * 0.3f)
+            quadTo(-len * 0.16f, bodyH * (0.42f + wag * 0.1f), -len * 0.2f, bodyH * (0.6f + wag * 0.12f))
+            quadTo(-len * 0.02f, bodyH * 0.52f, len * 0.1f, bodyH * 0.3f)
             close()
         }
         canvas.drawPath(sideFin, finPaint)
@@ -231,7 +231,7 @@ class FishView @JvmOverloads constructor(
             val sway = (sin(t * 1.6 + i * PI / 2) * w * 0.018).toFloat()
             val path = Path().apply {
                 moveTo(baseX, h)
-                quadraticTo(baseX + sway, h - weedH * 0.55f, baseX - sway * 0.6f, h - weedH)
+                quadTo(baseX + sway, h - weedH * 0.55f, baseX - sway * 0.6f, h - weedH)
             }
             canvas.drawPath(path, weedPaint)
         }
