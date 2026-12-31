@@ -59,10 +59,28 @@ internal class PipBar(
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
+    // Phase 1 safety (Operator-style): a large, always-visible STOP button.
+    // One tap stops the session at once; no hidden long-press needed.
+    private val stopButton = TextView(ax).apply {
+        text = "STOP"
+        gravity = Gravity.CENTER
+        textSize = 13f
+        setTextColor(Color.WHITE)
+        includeFontPadding = false
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(0xe6c62828.toInt())
+            setStroke(3, Color.WHITE)
+        }
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        setOnClickListener { onStop() }
+    }
+
     private val root = FrameLayout(ax).apply {
         clipChildren = false
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        addView(pill, dp(48), dp(48))
+        addView(pill, dp(56), dp(56))
+        addView(stopButton, FrameLayout.LayoutParams(dp(56), dp(56)).apply { topMargin = dp(62) })
     }
 
     private fun clampToScreen(p: WindowManager.LayoutParams) {
@@ -123,12 +141,12 @@ internal class PipBar(
     fun show() {
         if (root.parent != null) return
         val bounds = Compat.screenBounds(ax)
-        val p = WindowManager.LayoutParams(dp(48), dp(48), TYPE_ACCESSIBILITY_OVERLAY,
+        val p = WindowManager.LayoutParams(dp(56), dp(118), TYPE_ACCESSIBILITY_OVERLAY,
             FLAG_NOT_FOCUSABLE or FLAG_NOT_TOUCH_MODAL or FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
             // Below the status banner (topInset + 8dp + ~36-48dp banner height).
-            x = (bounds.width() - dp(48) - dp(12)).coerceAtLeast(0)
+            x = (bounds.width() - dp(56) - dp(12)).coerceAtLeast(0)
             y = Compat.topInset(ax) + dp(64)
             title = "Joyride Control Pill"
             if (Build.VERSION.SDK_INT >= 30) setFitInsetsTypes(0)

@@ -24,8 +24,11 @@ import java.util.concurrent.atomic.AtomicReference
  * directory is swapped, so a broken edit is rejected instead of crashing the app.
  */
 internal object HotModules {
-    const val DEFAULT_URL =
-        "https://raw.githubusercontent.com/DOJGAMING7/joyride-multi/main/hot_modules/manifest.json"
+    // Phase 1 safety: remote hot-module code is disabled. No default URL, no
+    // install, and previously installed scripts are never loaded or run.
+    const val DEFAULT_URL = ""
+    const val DISABLED_MESSAGE =
+        "Hot modules disabled for safety (Phase 1): bairer code download/run bondho."
     private const val MAX_FILE = 2 * 1024 * 1024
     private const val MAX_FILES = 40
 
@@ -45,83 +48,13 @@ internal object HotModules {
         return dir.walkTopDown().filter { it.isFile }.map { it.relativeTo(dir).path }.sorted().toList()
     }
 
-    fun status(context: Context): String {
-        val m = manifest(context) ?: return "No hot modules installed"
-        val files = installedFiles(context).size
-        return "${m.optString("name", "Hot modules")} v${m.optString("version", "0")} · $files files · ${HotEngine.status}"
-    }
+    fun status(context: Context): String = DISABLED_MESSAGE
 
-    /** Accepts a raw manifest URL, or a github.com blob/tree URL that is converted to raw. */
-    fun normalizeUrl(input: String): String {
-        var url = input.trim().trimEnd('/')
-        if (url.isEmpty()) return DEFAULT_URL
-        if (url.startsWith("https://github.com/")) {
-            url = url.replaceFirst("https://github.com/", "https://raw.githubusercontent.com/")
-                .replace("/blob/", "/").replace("/tree/", "/")
-        }
-        if (!url.endsWith(".json")) url += "/manifest.json"
-        return url
-    }
+    fun normalizeUrl(input: String): String = "" // disabled, Phase 1
 
-    suspend fun install(context: Context, rawUrl: String): String = withContext(Dispatchers.IO) {
-        val url = normalizeUrl(rawUrl)
-        val stage = staging(context)
-        stage.deleteRecursively()
-        stage.mkdirs()
-        try {
-            val manifestText = fetch(url)
-            val manifest = JSONObject(manifestText)
-            val entries = manifest.optJSONArray("files") ?: JSONArray()
-            if (entries.length() > MAX_FILES) throw IOException("Too many files in manifest (max $MAX_FILES)")
-            val base = URI(url)
-            val validated = ArrayList<Pair<String, String>>()
+    suspend fun install(context: Context, rawUrl: String): String = DISABLED_MESSAGE
 
-            // The manifest itself is validated first.
-            File(stage, "manifest.json").writeText(manifestText)
-
-            for (i in 0 until entries.length()) {
-                val rel = safePath(entries.optString(i))
-                val fileUrl = base.resolve(rel).toString()
-                val content = fetch(fileUrl)
-                val target = File(stage, rel)
-                target.parentFile?.mkdirs()
-                target.writeText(content)
-                when {
-                    rel.endsWith(".json", true) -> {
-                        runCatching {
-                            if (content.trimStart().startsWith("[")) JSONArray(content) else JSONObject(content)
-                        }.getOrElse { throw IOException("Invalid JSON in $rel: ${it.message}") }
-                    }
-                    rel.endsWith(".js", true) || rel.endsWith(".mjs", true) -> validated.add(rel to content)
-                }
-            }
-            validateJs(validated)
-
-            val current = active(context)
-            val old = File(root(context), "previous")
-            old.deleteRecursively()
-            if (current.exists() && !current.renameTo(old)) throw IOException("Could not rotate active modules")
-            if (!stage.renameTo(current)) {
-                old.renameTo(current)
-                throw IOException("Could not activate staged modules")
-            }
-            old.deleteRecursively()
-            JoySettings(context).hotSyncUrl = url
-            "Installed ${manifest.optString("name", "modules")} v${manifest.optString("version", "?")} " +
-                "(${installedFiles(context).size} files, JS validated)"
-        } catch (e: Exception) {
-            stage.deleteRecursively()
-            "Install failed: ${e.message ?: e.javaClass.simpleName} (previous modules kept)"
-        }
-    }
-
-    fun activeScripts(context: Context): List<Pair<String, String>> {
-        val dir = active(context)
-        if (!dir.isDirectory) return emptyList()
-        return dir.walkTopDown().filter { it.isFile &&
-            (it.name.endsWith(".js", true) || it.name.endsWith(".mjs", true)) }
-            .map { it.relativeTo(dir).path to it.readText() }.sortedBy { it.first }.toList()
-    }
+    fun activeScripts(context: Context): List<Pair<String, String>> = emptyList() // disabled, Phase 1
 
     private fun safePath(raw: String): String {
         val path = raw.trim().replace('\\', '/').removePrefix("./")
