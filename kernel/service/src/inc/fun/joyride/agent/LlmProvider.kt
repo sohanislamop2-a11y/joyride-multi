@@ -3,7 +3,7 @@ package inc.`fun`.joyride.agent
 import java.net.URI
 
 /** The request format an API speaks. Most services accept OpenAI's chat completions. */
-internal enum class Wire { SKYDIVE, OPENAI, ANTHROPIC, GEMINI, ON_PHONE }
+internal enum class Wire { SKYDIVE, OPENAI, ANTHROPIC, GEMINI, ON_PHONE, BACKEND }
 
 /**
  * Every AI the user can pick. Default models are only a starting point: the picker loads the
@@ -13,6 +13,10 @@ internal enum class LlmProvider(
     val id: String, val label: String, val wire: Wire, val baseUrl: String,
     val defaultModel: String, val keyUrl: String?, val maxOutput: Int = 4096,
 ) {
+    // Boss's own server holds the AI keys; the app only sends a pairing token (see LlmSettings).
+    // baseUrl is the full primary endpoint, not a prefix: requests POST straight to it.
+    BRO_BACKEND("bro_backend", "Bro Backend (AI key সার্ভারে)", Wire.BACKEND,
+        "https://your0ai1is2here.base44.app/functions/broAi", "fast", null),
     CHATGPT("chatgpt", "ChatGPT Skydive (Pro sign-in)", Wire.SKYDIVE, "", "", null),
     ANTHROPIC("anthropic", "Claude (Anthropic)", Wire.ANTHROPIC, "https://api.anthropic.com/v1",
         "claude-sonnet-5-6", "https://platform.claude.com/settings/keys", 8192),
@@ -37,8 +41,8 @@ internal enum class LlmProvider(
     val shortLabel get() = label.substringBefore(" (")
 
     companion object {
-        /** Gemini is the default AI; ChatGPT sign-in is not the fallback. */
-        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: GEMINI
+        /** The server backend is the default AI; direct providers (Gemini etc.) are backups. */
+        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: BRO_BACKEND
     }
 }
 
@@ -48,8 +52,10 @@ internal class LlmConfig(
     val vision: Boolean = true, val speak: Boolean = true,
     /** Key Vault slot (1..3) for Gemini's three keys; 0 for every other provider. */
     val slot: Int = 0,
+    /** Bro Backend only: full backup endpoint, tried when the primary fails. Empty = none. */
+    val backupUrl: String = "",
 ) {
-    fun with(model: String) = LlmConfig(provider, baseUrl, model, key, vision, speak, slot)
+    fun with(model: String) = LlmConfig(provider, baseUrl, model, key, vision, speak, slot, backupUrl)
 
     /** Stable name for rests and logs, per vault slot. Never carries the key itself. */
     val identity get() = if (slot > 0) provider.id + "#" + slot else provider.id

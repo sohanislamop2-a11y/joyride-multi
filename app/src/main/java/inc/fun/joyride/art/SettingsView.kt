@@ -68,6 +68,40 @@ internal class SettingsView(context: Context, private val llm: LlmSettings, priv
         }
     }
 
+    // Bro Backend pairing: the AI keys stay on the server, Boss pastes the device token once.
+    private val backendToken = EditText(context).apply {
+        hint = if (llm.hasKey(LlmProvider.BRO_BACKEND)) "Pairing token সেভ করা আছে — বদলাতে নতুনটা বসান"
+            else "Pairing token বসান (একবারই)"
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or
+            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
+        isSingleLine = true
+        textSize = 15f
+        setTextColor(ink)
+        setHintTextColor(muted)
+        setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(10))
+        background = GradientDrawable().apply {
+            cornerRadius = context.dp(14).toFloat()
+            setColor(0xff1c1c1e.toInt())
+        }
+    }
+    private val backendBackup = EditText(context).apply {
+        setText(llm.backendBackupUrl)
+        hint = "Backup backend URL (ঐচ্ছিক, https://…)"
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or
+            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
+        isSingleLine = true
+        textSize = 15f
+        setTextColor(ink)
+        setHintTextColor(muted)
+        setPadding(context.dp(14), context.dp(10), context.dp(14), context.dp(10))
+        background = GradientDrawable().apply {
+            cornerRadius = context.dp(14).toFloat()
+            setColor(0xff1c1c1e.toInt())
+        }
+    }
+
     init {
         loaded = true
         addView(body, MATCH_PARENT, WRAP_CONTENT)
@@ -147,6 +181,24 @@ internal class SettingsView(context: Context, private val llm: LlmSettings, priv
             addView(toggle("লার্ন মোড (Touch Memory-তে রেকর্ড করো)", joy.learnEnabled) {
                 joy.learnEnabled = it; actions.changed()
             }, MATCH_PARENT, WRAP_CONTENT)
+        }
+        section("Bro Backend · সার্ভার AI") {
+            addView(context.label("AI key সার্ভারে থাকে, অ্যাপে না। এখানে শুধু pairing token একবার বসান। " +
+                "Primary server fail হলে backup URL try হবে।", 13), MATCH_PARENT, WRAP_CONTENT)
+            addView(backendToken, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(10) })
+            addView(backendBackup, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(8) })
+            addView(context.pill("Backend সেভ করো", true) {
+                if (llm.saveBackend(backendToken.text.toString(), backendBackup.text.toString())) {
+                    backendToken.setText("")
+                    backendToken.hint = "Pairing token সেভ করা আছে — বদলাতে নতুনটা বসান"
+                    backendBackup.setText(llm.backendBackupUrl)
+                    Toast.makeText(context, "Backend সেভ হয়েছে", Toast.LENGTH_SHORT).show()
+                    rebuildProviders()
+                    actions.changed()
+                } else {
+                    Toast.makeText(context, "Token বা backup URL ঠিক না — https URL বসান", Toast.LENGTH_LONG).show()
+                }
+            }, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = context.dp(10) })
         }
         section("প্রোভাইডার পুল · ভিশন / শুধু টেক্সট") {
             addView(providers, MATCH_PARENT, WRAP_CONTENT)

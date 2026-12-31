@@ -28,7 +28,9 @@ internal class LlmSettings(private val context: Context) : RestBook {
         set(value) = store.edit().putBoolean("auto_switch", value).apply()
 
     fun model(provider: LlmProvider) = store.getString("model." + provider.id, null) ?: provider.defaultModel
-    fun vision(provider: LlmProvider) = store.getBoolean("vision." + provider.id, true) // capability; capture policy is text-first in AgentPeer
+    // The backend contract is text-only, so it never carries a screenshot.
+    fun vision(provider: LlmProvider) = provider != LlmProvider.BRO_BACKEND &&
+        store.getBoolean("vision." + provider.id, true) // capability; capture policy is text-first in AgentPeer
     fun baseUrl(provider: LlmProvider) = if (provider == LlmProvider.CUSTOM) store.getString("url", null).orEmpty() else provider.baseUrl
     fun hasKey(provider: LlmProvider) =
         if (provider == LlmProvider.GEMINI) geminiKeyCount() > 0 else store.contains("key." + provider.id)
@@ -38,6 +40,35 @@ internal class LlmSettings(private val context: Context) : RestBook {
         if (provider == LlmProvider.GEMINI)
             return (1..GEMINI_SLOTS).firstNotNullOfOrNull { geminiKey(it).takeIf { it.isNotEmpty() } } ?: ""
         return decryptStored("key." + provider.id)
+    }
+
+    // ---- Bro Backend: pairing token + optional backup endpoint. ----
+    // The token is stored like every other secret here: Keystore-encrypted at key.bro_backend.
+    // It is not an AI key; the AI keys never leave Boss's server.
+
+    /** Full backup endpoint (e.g. the Lovable publish), or empty when only the primary is used. */
+    val backendBackupUrl: String get() = store.getString(BACKEND_BACKUP_PREF, null).orEmpty()
+
+    /**
+     * Save the pairing token and backup endpoint from Settings, and make the backend the
+     * chosen AI (direct providers stay as auto-switch backups). A blank token keeps the
+     * saved one; a blank backup URL clears it. False when either value is unusable —
+     * then nothing is saved. Plain-HTTP backup addresses are refused outside the local
+     * network, so the token never travels in the clear (Endpoint.clean).
+     */
+    fun saveBackend(token: String, backupUrl: String): Boolean {
+        val cleanToken = token.trim()
+        if (cleanToken.isNotEmpty() && !Credentials.validKey(cleanToken)) return false
+        val cleanBackup = if (backupUrl.isBlank()) "" else Endpoint.clean(backupUrl) ?: return false
+        val edit = store.edit().putString("provider", LlmProvider.BRO_BACKEND.id)
+            .remove("rest." + LlmProvider.BRO_BACKEND.id)
+            .remove("rest." + LlmProvider.BRO_BACKEND.id + "/" + model(LlmProvider.BRO_BACKEND))
+        if (cleanToken.isNotEmpty()) edit.putString("key." + LlmProvider.BRO_BACKEND.id, encrypt(cleanToken))
+        if (cleanBackup.isEmpty()) edit.remove(BACKEND_BACKUP_PREF) else edit.putString(BACKEND_BACKUP_PREF, cleanBackup)
+        if (!store.contains("added." + LlmProvider.BRO_BACKEND.id))
+            edit.putLong("added." + LlmProvider.BRO_BACKEND.id, System.currentTimeMillis())
+        edit.apply()
+        return true
     }
 
     // ---- Gemini Key Vault: three keys the user pastes in the app, rotated round-robin. ----
@@ -119,6 +150,10 @@ internal class LlmSettings(private val context: Context) : RestBook {
         if (main) edit.putString("provider", id)
         if (!store.contains("added.$id")) edit.putLong("added.$id", System.currentTimeMillis())
         if (config.provider == LlmProvider.CUSTOM) edit.putString("url", config.baseUrl)
+        // Only a config that carries a backup endpoint may replace it; a blank one (the
+        // provider form) must not wipe the backup URL saved in Settings.
+        if (config.provider == LlmProvider.BRO_BACKEND && config.backupUrl.isNotEmpty())
+            edit.putString(BACKEND_BACKUP_PREF, config.backupUrl)
         if (config.provider == LlmProvider.GEMINI) {
             // Into its vault slot (slot 0 means the first), never the legacy single key.
             val slot = if (config.slot in 1..GEMINI_SLOTS) config.slot else 1
@@ -138,6 +173,7 @@ internal class LlmSettings(private val context: Context) : RestBook {
     fun forget(provider: LlmProvider) {
         val edit = store.edit().remove("key." + provider.id).remove("added." + provider.id)
         if (provider == LlmProvider.CUSTOM) edit.remove("url")
+        if (provider == LlmProvider.BRO_BACKEND) edit.remove(BACKEND_BACKUP_PREF)
         if (provider == LlmProvider.GEMINI) {
             // The whole vault goes, legacy key and rotation included.
             for (slot in 1..GEMINI_SLOTS) edit.remove(geminiPref(slot))
@@ -150,12 +186,14 @@ internal class LlmSettings(private val context: Context) : RestBook {
     fun order(): List<LlmProvider> =
         (plan(advance = false) ?: afterSkydive(advance = false))?.configs.orEmpty().map { it.provider }.distinct()
 
-    private fun config(provider: LlmProvider) =
-        LlmConfig(provider, baseUrl(provider), model(provider), key(provider), vision(provider), speak)
+    private fun config(provider: LlmProvider) = LlmConfig(provider, baseUrl(provider), model(provider),
+        key(provider), vision(provider), speak,
+        backupUrl = if (provider == LlmProvider.BRO_BACKEND) backendBackupUrl else "")
 
     /** Whether this provider has everything it needs. ChatGPT tracks its own sign-in. */
     fun isSetUp(provider: LlmProvider): Boolean = model(provider).isNotEmpty() && when (provider) {
         LlmProvider.CHATGPT -> false
+        LlmProvider.BRO_BACKEND -> hasKey(provider) // the pairing token
         LlmProvider.GEMINI -> geminiKeyCount() > 0
         LlmProvider.ON_PHONE -> store.contains("added." + provider.id) && OnPhoneModels(context).ready(model(provider))
         LlmProvider.CUSTOM -> baseUrl(provider).isNotEmpty()
@@ -165,7 +203,10 @@ internal class LlmSettings(private val context: Context) : RestBook {
     val ready get() = isSetUp(provider)
 
     /**
-     * The AIs to use, in order, or null for ChatGPT's own Skydive. Gemini's vault keys lead
+     * The AIs to use, in order, or null for ChatGPT's own Skydive. The Bro Backend leads
+     * whenever it is chosen (it is the default); direct providers such as Gemini's vault
+     * then join only as auto-switch backups. A tokenless backend still leads, so the
+     * missing-token message surfaces instead of a silent switch. Gemini's vault keys lead
      * whenever Gemini is chosen — and also when ChatGPT is, since there is no ChatGPT login:
      * with a vault key saved the plan is Gemini's, and only an empty vault falls to Skydive.
      */
@@ -238,5 +279,6 @@ internal class LlmSettings(private val context: Context) : RestBook {
     private companion object {
         /** How many Gemini keys the vault holds. */
         const val GEMINI_SLOTS = 3
+        const val BACKEND_BACKUP_PREF = "url.bro_backend.backup"
     }
 }

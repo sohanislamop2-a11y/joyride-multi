@@ -85,13 +85,13 @@ class LlmClientTest {
     }
 
     @Test fun everyProviderHasAUsableAddressAndModel() {
-        for (provider in LlmProvider.entries - LlmProvider.CHATGPT - LlmProvider.CUSTOM - LlmProvider.ON_PHONE) {
+        for (provider in LlmProvider.entries - LlmProvider.CHATGPT - LlmProvider.CUSTOM - LlmProvider.ON_PHONE - LlmProvider.BRO_BACKEND) {
             assertEquals(provider.baseUrl, Endpoint.clean(provider.baseUrl))
             assertTrue(provider.id, Credentials.validModel(provider.defaultModel))
             assertTrue(provider.keyUrl!!.startsWith("https://"))
         }
         assertEquals(LlmProvider.entries.size, LlmProvider.entries.distinctBy { it.id }.size)
-        assertEquals(LlmProvider.CHATGPT, LlmProvider.of(null))
+        assertEquals(LlmProvider.BRO_BACKEND, LlmProvider.of(null))
     }
 
     @Test fun aLocalServerNeedsNoKey() {

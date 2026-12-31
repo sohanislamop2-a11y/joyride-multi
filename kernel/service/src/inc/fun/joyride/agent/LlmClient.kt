@@ -92,6 +92,7 @@ internal class LlmClient(
     override fun cancel() = http.cancel()
 
     override fun complete(system: String, messages: List<Message>): String {
+        if (provider.wire == Wire.BACKEND) return backendComplete(system, messages)
         var swapped = false
         while (true) {
             try {
@@ -108,7 +109,32 @@ internal class LlmClient(
         }
     }
 
+    /**
+     * Bro Backend: the AI keys live on Boss's server, the app sends only the pairing token.
+     * Primary endpoint first; any failure falls through to the backup endpoint when one is set.
+     * The returned text is the model's reply, parsed by AgentLoop exactly like a direct reply.
+     */
+    private fun backendComplete(system: String, messages: List<Message>): String {
+        if (config.key.isBlank()) throw LlmException(
+            "বস, সেটিংসে গিয়ে pairing token বসান। Token ছাড়া সার্ভারের AI চলবে না, " +
+                "তবে লোকাল কমান্ড আর রুটিন চলবে।", failure = Failure.AUTH)
+        val urls = listOf(config.baseUrl, config.backupUrl).filter { it.isNotBlank() }.distinct()
+        var last: LlmException? = null
+        for (url in urls) {
+            try {
+                return parse(send(request(system, messages, url)))
+            } catch (e: LlmException) {
+                if (e.failure == Failure.DECLINED) throw e
+                last = e
+            }
+        }
+        throw last ?: LlmException("Bro Backend-এর কোনো address সেট করা নেই।", failure = Failure.NETWORK)
+    }
+
     fun models(): List<Model> {
+        // The backend picks its own model server-side; there is no list to fetch.
+        if (provider.wire == Wire.BACKEND)
+            return listOf(Model(config.model.ifBlank { "fast" }, vision = false))
         val url = config.baseUrl + when (provider.wire) {
             Wire.GEMINI -> "/models?pageSize=1000"
             Wire.ANTHROPIC -> "/models?limit=1000"
@@ -132,13 +158,37 @@ internal class LlmClient(
     private fun headers(): Map<String, String> = when (provider.wire) {
         Wire.ANTHROPIC -> mapOf("x-api-key" to config.key, "anthropic-version" to "2023-06-01")
         Wire.GEMINI -> mapOf("x-goog-api-key" to config.key)
+        // The pairing token, never an AI key: those stay on the server.
+        Wire.BACKEND -> if (config.key.isEmpty()) emptyMap() else mapOf("Authorization" to "Bearer " + config.key)
         else -> buildMap {
             if (config.key.isNotEmpty()) put("Authorization", "Bearer " + config.key)
             if (provider == LlmProvider.OPENROUTER) put("X-OpenRouter-Title", "Joyride")
         }
     }
 
-    internal fun request(system: String, messages: List<Message>): HttpCall = when (provider.wire) {
+    internal fun request(system: String, messages: List<Message>, url: String = config.baseUrl): HttpCall =
+        when (provider.wire) {
+        // Contract: POST {task, screenText, history:[{role,text}], model:"fast"} with the
+        // pairing token as Bearer (headers()). "system" rides along so the server can hand
+        // the model AgentLoop's action format; a server with its own prompt may ignore it.
+        // The newest user message is "task + Screen listing" (AgentLoop builds it that way),
+        // so split it back into task and screenText; everything before it is history.
+        // Screenshots never go to the backend: the contract is text-only.
+        Wire.BACKEND -> {
+            val lastUser = messages.indexOfLast { it.role == Role.USER }
+            val current = if (lastUser >= 0) messages[lastUser].text else ""
+            val screenAt = current.indexOf("\nScreen ")
+            val history = if (lastUser >= 0) messages.subList(0, lastUser) else messages
+            HttpCall("POST", url, headers(), JSONObject()
+                .put("task", if (screenAt >= 0) current.substring(0, screenAt) else current)
+                .put("screenText", if (screenAt >= 0) current.substring(screenAt + 1) else "")
+                .put("history", array(history) { message ->
+                    JSONObject().put("role", if (message.role == Role.USER) "user" else "assistant")
+                        .put("text", message.text)
+                })
+                .put("model", config.model.ifBlank { "fast" })
+                .put("system", system).toString())
+        }
         Wire.ANTHROPIC -> HttpCall("POST", config.baseUrl + "/messages", headers(), JSONObject()
             .put("model", config.model).put("max_tokens", provider.maxOutput).put("system", system)
             .put("messages", array(messages) { message ->
@@ -214,7 +264,8 @@ internal class LlmClient(
         val detail = detail(reply.body)
         val name = provider.label
         val lead = when (reply.status) {
-            401 -> "$name rejected the API key."
+            401 -> if (provider.wire == Wire.BACKEND)
+                "Pairing token মিলছে না। সেটিংসে ঠিক token বসান।" else "$name rejected the API key."
             402 -> "$name says there isn't enough credit."
             403 -> "$name refused access."
             404 -> "$name couldn't find the model \"${config.model}\" or the address."
@@ -246,6 +297,8 @@ internal class LlmClient(
         }
         var stop = ""
         val text = when (provider.wire) {
+            // Contract: {text, provider, usage}. Only the reply text matters here.
+            Wire.BACKEND -> body.text("text").orEmpty()
             Wire.ANTHROPIC -> {
                 stop = body.text("stop_reason").orEmpty()
                 body.optJSONArray("content").objects().filter { it.text("type") == "text" }
