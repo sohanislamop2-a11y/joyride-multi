@@ -137,6 +137,10 @@ internal class SettingsView(context: Context, private val llm: LlmSettings, priv
             addView(toggle("বাংলা ভয়েস (ঐচ্ছিক)", joy.voiceEnabled) {
                 joy.voiceEnabled = it; actions.changed()
             }, MATCH_PARENT, WRAP_CONTENT)
+            addView(toggle("ইন্টারফেস সাউন্ড (বাটন/সফল শব্দ)", SoundFx.enabled(context)) {
+                SoundFx.setEnabled(context, it)
+                if (it) SoundFx.tap(context)
+            }, MATCH_PARENT, WRAP_CONTENT)
             addView(toggle("লার্ন মোড (Touch Memory-তে রেকর্ড করো)", joy.learnEnabled) {
                 joy.learnEnabled = it; actions.changed()
             }, MATCH_PARENT, WRAP_CONTENT)

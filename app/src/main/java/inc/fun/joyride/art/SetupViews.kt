@@ -90,7 +90,7 @@ internal fun Context.pill(words: String, primary: Boolean = true, tap: () -> Uni
             cornerRadius = dp(100).toFloat()
             setColor(if (primary) Color.WHITE else 0xff262626.toInt())
         }
-        setOnClickListener { tap() }
+        setOnClickListener { SoundFx.tap(context); tap() }
     }
 
 private fun Context.supportsArt() =

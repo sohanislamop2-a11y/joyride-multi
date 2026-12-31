@@ -212,6 +212,7 @@ class MainActivity : ComponentActivity() {
     private fun refresh() {
         if (page == Page.HOME && denialPending && !live) {
             denialPending = false
+            SoundFx.error(this)
             accessDenied = true
             widgetStart = false
             pendingStart = false
@@ -267,6 +268,7 @@ class MainActivity : ComponentActivity() {
                         ControlsWait.Result.READY -> requestVoicePermissions()
                         ControlsWait.Result.TIMEOUT -> {
                             pendingStart = false
+                            SoundFx.error(this)
                             message = getString(R.string.controls_timeout)
                         }
                         ControlsWait.Result.IDLE -> Unit
@@ -367,7 +369,10 @@ class MainActivity : ComponentActivity() {
                     is ChatLogin.ExchangeFailed -> "OpenAI couldn’t complete sign-in (HTTP ${failure.status}). Try again."
                     else -> "Sign-in didn’t finish. Check your browser and try again."
                 }
-                if (failure != null) android.util.Log.w("Joyride", "Sign-in failed: " + failure.javaClass.simpleName)
+                if (failure != null) {
+                    SoundFx.error(app)
+                    android.util.Log.w("Joyride", "Sign-in failed: " + failure.javaClass.simpleName)
+                }
                 visible.value?.refresh()
             }
         }
@@ -442,7 +447,10 @@ class MainActivity : ComponentActivity() {
                 null
             } catch (e: LlmException) { e.message }
             catch (_: Exception) { getString(R.string.provider_failed) }
-            withContext(Dispatchers.Main) { done(problem) }
+            withContext(Dispatchers.Main) {
+                if (problem != null) SoundFx.error(this@MainActivity)
+                done(problem)
+            }
         }
     }
 
@@ -628,6 +636,7 @@ class MainActivity : ComponentActivity() {
         if (task.isNotEmpty()) {
             MiniBotBridge.localReplyAsync(task) { reply ->
                 if (reply != null && !isFinishing) {
+                    SoundFx.success(this)
                     (current as? HomeView)?.showReply(reply)
                     Toast.makeText(this, reply.take(140), Toast.LENGTH_LONG).show()
                 } else if (!isFinishing) beginShare(task)
@@ -652,6 +661,7 @@ class MainActivity : ComponentActivity() {
         if (pendingTask.isNotEmpty()) return share()
         if (!JoySettings(this).voiceEnabled) {
             pendingStart = false
+            SoundFx.error(this)
             message = "শুরু করতে উপরে কাজ লেখো, অথবা সেটিংস ⚙ থেকে বাংলা ভয়েস চালু করো।"
             return refresh()
         }
@@ -678,6 +688,7 @@ class MainActivity : ComponentActivity() {
         if (grants.firstOrNull() == PackageManager.PERMISSION_GRANTED) share()
         else {
             pendingStart = false
+            SoundFx.error(this)
             message = "বাংলা ভয়েস সেশন শুরু করতে মাইক্রোফোনের অনুমতি দাও।"
             refresh()
         }
@@ -697,10 +708,16 @@ class MainActivity : ComponentActivity() {
         if (code != SCREEN || !pendingStart) return
         pendingStart = false
         if (result == RESULT_OK && data != null && ready && !live) {
-            if (!connected) message = getString(R.string.controls_timeout)
-            else startForegroundService(Intent(this, SkydiveForeground::class.java)
-                .putExtra("projection", data).putExtra("task", pendingTask))
-        }
+            if (!connected) {
+                SoundFx.error(this)
+                message = getString(R.string.controls_timeout)
+            } else {
+                startForegroundService(Intent(this, SkydiveForeground::class.java)
+                    .putExtra("projection", data).putExtra("task", pendingTask))
+                // Empty task = voice session now listening; typed task = task started.
+                if (pendingTask.isEmpty()) SoundFx.listen(this) else SoundFx.success(this)
+            }
+        } else SoundFx.error(this)
         refresh()
     }
 
