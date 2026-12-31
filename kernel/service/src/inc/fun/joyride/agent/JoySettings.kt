@@ -50,6 +50,28 @@ internal class JoySettings(private val context: Context) {
         get() = store.getBoolean("learn_enabled", false)
         set(value) = store.edit().putBoolean("learn_enabled", value).apply()
 
+    /** স্ক্রিনশট opt-in — ডিফল্ট শুধু টেক্সট (কম ডেটা), চালু করলেই স্ক্রিনশট পাঠাবে। */
+    var screenshotEnabled: Boolean
+        get() = store.getBoolean("screenshot_enabled", false)
+        set(value) = store.edit().putBoolean("screenshot_enabled", value).apply()
+
+    /** অসম্পূর্ণ কাজ resume করার জন্য সংরক্ষিত অবস্থা (নেট/অ্যাপ বন্ধ হলে)। */
+    var resumeTask: String
+        get() = store.getString("resume_task", "").orEmpty()
+        set(value) = store.edit().putString("resume_task", value.take(2000)).apply()
+
+    var resumeSteps: Int
+        get() = store.getInt("resume_steps", 0)
+        set(value) = store.edit().putInt("resume_steps", value.coerceAtLeast(0)).apply()
+
+    var resumeAt: Long
+        get() = store.getLong("resume_at", 0L)
+        set(value) = store.edit().putLong("resume_at", value).apply()
+
+    fun clearResume() {
+        store.edit().remove("resume_task").remove("resume_steps").remove("resume_at").apply()
+    }
+
     /** "vision", "text" or "auto" for a saved provider/model pair. */
     fun capability(provider: String, model: String): String =
         store.getString("cap.$provider/$model", "auto") ?: "auto"

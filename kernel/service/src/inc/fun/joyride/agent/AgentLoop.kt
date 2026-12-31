@@ -39,6 +39,8 @@ internal class AgentLoop(
      * Done/Ask/Say, a safety BLOCK/CONFIRM, or a failed action.
      */
     private val onAction: suspend (AgentAction, Look) -> Unit = { _, _ -> },
+    /** Phase 5: called once per step (0-based) so progress can be saved/shown. */
+    private val onProgress: suspend (task: String, step: Int) -> Unit = { _, _ -> },
     /** The model can change between steps. Whoever answers picks the matching instructions. */
     private val ask: suspend (List<Message>) -> Reply,
 ) {
@@ -78,16 +80,48 @@ internal class AgentLoop(
         var mistakes = 0
         var last = ""
         var repeats = 0
+        // Phase 5 step check: the last physical action sent and the screen it
+        // was sent on, so the next look can tell whether anything changed.
+        var prevPhysicalSignature: String? = null
+        var prevFingerprint: String? = null
+        var noChange = 0
         repeat(maxSteps) { step ->
+            // A progress-save failure must never break the loop.
+            runCatching { onProgress(task, step) }
             while (steers.isNotEmpty()) {
                 report += "\n\nUser's newest instruction (follow this first): " + steers.removeFirst()
             }
             val look = visible() ?: return Outcome.Failed("I can't use this screen. Finish it yourself, then ask me again.")
+            // Step check: compare this look with the screen the previous
+            // physical action (not Wait/Say) was sent on.
+            val fingerprint = look.app + "|" + look.listing.hashCode()
+            val prevSignature = prevPhysicalSignature
+            if (prevSignature != null) {
+                // Consumed by this look; only a new physical action re-arms it,
+                // so a following Wait/Say cannot double-count the same action.
+                prevPhysicalSignature = null
+                if (fingerprint == prevFingerprint) {
+                    noChange++
+                    if (noChange >= 2) {
+                        onFailure("On ${look.app}, screen did not change after $prevSignature twice; try a different control or approach.")
+                        open = task
+                        return Outcome.Question(
+                            "বস, স্ক্রিনটা একদম বদলাচ্ছে না, একই জায়গায় আটকে আছি। " +
+                                "অন্য ভাবে চেষ্টা করে চালাবো? চালাতে চাইলে বলুন 'চালাও', " +
+                                "না হলে কী করবো বলুন।"
+                        )
+                    }
+                    report += "\nStep check: screen did not change after that action (try $noChange/2). Try a different way."
+                } else {
+                    noChange = 0
+                }
+            }
             val prompt = buildString {
                 append(report).append("\n\n")
                 if (step > 0) append("The task is still: ").append(task).append("\n\n")
                 append("Screen ").append(look.width).append(" by ").append(look.height).append(" pixels, app ")
-                    .append(look.app).append(".\n").append(look.listing.ifEmpty { "No readable items on this screen." })
+                    .append(look.app).append(".\n")
+                    .append(look.listing.ifEmpty { "No readable items on this screen." }.take(6000))
             }
             val reply = ask(history + Message(Role.USER, prompt, look.image))
             // Keep what happened, but only ever send the newest screen.
@@ -142,6 +176,9 @@ internal class AgentLoop(
                     if (problem == null) runCatching { onAction(action, look) }
                     report = if (problem == null) "The action was sent. Check the new screen to see whether it worked."
                         else "The action failed: $problem"
+                    // Arm the step check for the next look (Wait/Say never reach here).
+                    prevPhysicalSignature = describe(action)
+                    prevFingerprint = fingerprint
                 }
             }
             // The same move on the same screen is a loop, whatever the model believes.
@@ -157,7 +194,12 @@ internal class AgentLoop(
                 return Outcome.Failed("I got stuck repeating the same step.")
             }
         }
-        return Outcome.Failed("I stopped after $maxSteps steps. Ask again to continue.")
+        // Keep the task open so "চালাও" resumes it instead of starting over.
+        open = task
+        return Outcome.Failed(
+            "বস, $maxSteps ধাপ শেষ, অগ্রগতি সেভ করে রেখেছি। চালাতে চাইলে বলুন 'চালাও'। " +
+                "(Stopped after $maxSteps steps; progress saved — say চালাও to continue.)"
+        )
     }
 
     private suspend fun visible(): Look? {

@@ -48,7 +48,12 @@ internal class AgentPeer(
     private val loop = AgentLoop(phone, onFailure = { reason ->
         val pkg = lastLook?.app.orEmpty()
         settings.saveLesson(pkg, reason)
-    }, onAction = { action, look -> recordAction(action, look) }) { messages ->
+    }, onAction = { action, look -> recordAction(action, look) },
+        onProgress = { taskText, step ->
+            // Phase 5 resume: progress save, limit/steps seshe "চালাও" bolle continue.
+            settings.resumeTask = taskText; settings.resumeSteps = step
+            settings.resumeAt = System.currentTimeMillis()
+        }) { messages ->
         // The call blocks. close() cancels it, so ending a session never waits for a reply.
         withContext(Dispatchers.IO) {
             val extra = settings.contextFor(lastLook?.app.orEmpty())
@@ -438,6 +443,20 @@ internal class AgentPeer(
         if (!spoken) speech.banglaTtsMessage?.let { phone.caption("$text\n$it") }
     }
 
+    /** Phase 5 resume: "চালাও" bolle save kora kaj continue; limit seshe progress save thake. */
+    private suspend fun runLoop(words: String): Outcome {
+        val effective = if (Phase5.isContinuePhrase(words) && settings.resumeTask.isNotBlank())
+            "Continue the saved task from where it stopped: " + settings.resumeTask else words
+        return try {
+            val outcome = loop.run(effective)
+            if (outcome is Outcome.Done && outcome.success) settings.clearResume()
+            outcome
+        } catch (e: LlmException) {
+            Outcome.Failed("AI limit sesh. Progress save ache (${settings.resumeSteps} step). " +
+                "Pore 'চালাও' bollei continue hobe.")
+        }
+    }
+
     private suspend fun once() {
         tryRoutine(task)?.let { text ->
             phone.caption(text)
@@ -450,7 +469,7 @@ internal class AgentPeer(
             finish(text, pill = true)
             return
         }
-        val outcome = loop.run(task)
+        val outcome = runLoop(task)
         val text = if (outcome is Outcome.Question) owner.getString(R.string.typed_question, outcome.text) else outcome.text
         phone.caption(text)
         speak(text)
@@ -477,7 +496,7 @@ internal class AgentPeer(
             val outcome = when {
                 routine != null -> Outcome.Done(routine, true)
                 local != null -> Outcome.Done(local, true)
-                else -> loop.run(said)
+                else -> runLoop(said)
             }
             phone.caption(outcome.text)
             main {
@@ -579,7 +598,8 @@ internal class AgentPeer(
                     val window = ax.windows.firstOrNull { it.id == before.window }
                     ScreenText.read(window?.root, screen, picture.first, picture.second)
                 }
-                val sees = router.vision && text.nodes.size < 4
+                // Phase 5 low data: text-only default; screenshot sudhu Boss Settings-e on korle.
+                val sees = router.vision && settings.screenshotEnabled && text.nodes.size < 4
                 val shot = if (sees) capture() else null
                 val seen = main {
                     val after = if (closed) null else owner.scene()
