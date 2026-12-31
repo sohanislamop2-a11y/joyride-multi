@@ -394,7 +394,7 @@ object RoutineReplay {
         }
         return ReplayResult(
             ReplayOutcome.DONE, stepsRun,
-            "“${routine.name}” রুটিন শেষ হয়েছে — মোট $stepsRunটি ধাপ চলেছে।",
+            "“${routine.name}” রুটিন শেষ হয়েছে — মোট ${stepsRun}টি ধাপ চলেছে।",
         )
     }
 
