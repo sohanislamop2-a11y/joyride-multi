@@ -27,7 +27,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * BroKotha-r main screen — pura programmatic UI, Compose/XML layout nai.
+ * Voxa-r main screen — pura programmatic UI, Compose/XML layout nai.
  * Upor mach bondhu, majhe mic + lekha command, niche settings/login.
  * Command background thread-e chole; bipodjonok kaj-e AlertDialog-e
  * user-er "ha" na pele egobe na.
@@ -49,7 +49,6 @@ class MainActivity : Activity() {
     private lateinit var accessText: TextView
     private lateinit var commandInput: EditText
     private lateinit var endpointInput: EditText
-    private lateinit var tokenInput: EditText
     private lateinit var emailInput: EditText
     private lateinit var pinInput: EditText
 
@@ -216,17 +215,11 @@ class MainActivity : Activity() {
             }
         })
 
-        // Server settings. Token field khali thake — code-e kono key nai.
+        // Server settings. Token user bosabe na — app nije server-e register kore nebe.
         root.addView(label("সার্ভার সেটিংস", bold = true))
         endpointInput = field("Server endpoint (https://…)")
         endpointInput.setText(settings.endpoint)
         root.addView(endpointInput)
-        tokenInput = field(
-            if (settings.deviceToken.isBlank()) "Device token"
-            else "Device token সেভ করা আছে — বদলাতে চাইলে নতুনটা লেখো",
-            password = true,
-        )
-        root.addView(tokenInput)
         root.addView(actionButton("সেটিংস সেভ করো", Color.rgb(70, 90, 160)) { saveSettings() })
 
         // Login / trial.
@@ -456,12 +449,6 @@ class MainActivity : Activity() {
 
     private fun saveSettings() {
         settings.endpoint = endpointInput.text.toString().trim()
-        val newToken = tokenInput.text.toString().trim()
-        if (newToken.isNotEmpty()) {
-            settings.deviceToken = newToken
-            tokenInput.setText("")
-            tokenInput.hint = "Device token সেভ করা আছে — বদলাতে চাইলে নতুনটা লেখো"
-        }
         sound.success()
         Toast.makeText(this, "সেটিংস সেভ হয়েছে ✅", Toast.LENGTH_SHORT).show()
         setStatus("সেটিংস সেভ হয়েছে। এখন command দাও।")

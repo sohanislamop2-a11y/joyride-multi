@@ -10,11 +10,15 @@ import java.net.URL
 import java.net.UnknownHostException
 
 // BroKotha server client: Cloudflare Worker-ke screen pathiye porer action ney.
-// Contract: POST {endpoint}
+// User-ke token bosate hoy na — app nije register kore token ney:
+//   POST {endpoint}register  body: {"deviceId":"<uuid>"}
+//   200: {"token":"...","expiresAt":...}  (token encrypted save hoy)
+// AI contract: POST {endpoint}
 //   header: Authorization: Bearer <device token>
 //   body:   {"task":..., "screenText":..., "history":[{"role":"assistant","text":...}], "model":"fast"}
 //   200:    {"text":"<ekta JSON action string>", "provider":"cloudflare"}
 //   error:  {"error":"Bangla message","code":...}
+// AI call 401 dile ekbar re-register kore abar try hoy (token expire hole).
 // Token shudhu header-e jay — message, log ba exception-e kokhonoi na.
 // Clean-room: nijer design, karo code copy na.
 
@@ -35,14 +39,22 @@ class ServerDecisionMaker(
     private val screenSizeProvider: () -> Pair<Int, Int>,
 ) : DecisionMaker {
 
+    // Register ekbare ekjon-i korbe, nahole duto call eksathe token
+    // bodle felte pare. AI call lock-er baire chole.
+    private val registerLock = Any()
+
     override fun decide(task: String, screenSummary: String, history: List<String>): CoreAction {
         val endpoint = settings.endpoint.trim()
         if (endpoint.isEmpty()) {
             return CoreAction.Stop("সার্ভারের ঠিকানা এখনো সেট করা হয়নি। সেটিংসে গিয়ে ঠিকানা দিন।")
         }
-        val token = settings.deviceToken
-        if (token.isBlank()) {
-            return CoreAction.Stop("সার্ভারের টোকেন এখনো সেট করা হয়নি। সেটিংসে গিয়ে টোকেন দিন।")
+
+        // Token na thakle age nije register kore token nao — user-ke
+        // Settings-e token bosate bola hobe na. Register-o network kaj,
+        // decide()-er motoi caller-er background thread-ei chole.
+        var token = when (val ensured = ensureToken(endpoint)) {
+            is TokenOutcome.Ok -> ensured.token
+            is TokenOutcome.Failed -> return ensured.stop
         }
 
         val body = JSONObject()
@@ -52,18 +64,23 @@ class ServerDecisionMaker(
             .put("model", "fast")
             .toString()
 
-        val (code, responseText) = try {
-            postJson(endpoint, token, body)
-        } catch (e: MalformedURLException) {
-            return CoreAction.Stop("সার্ভারের ঠিকানাটা ঠিক মনে হচ্ছে না। সেটিংসে ঠিকানাটা দেখুন।")
-        } catch (e: SocketTimeoutException) {
-            return CoreAction.Stop("সার্ভার উত্তর দিতে অনেক দেরি করছে। একটু পরে আবার চেষ্টা করুন।")
-        } catch (e: UnknownHostException) {
-            return CoreAction.Stop("ইন্টারনেটে সার্ভার খুঁজে পাচ্ছি না। নেট চালু আছে কিনা দেখুন।")
-        } catch (e: IOException) {
-            return CoreAction.Stop("সার্ভারের সাথে যোগাযোগ করা যাচ্ছে না। নেট দেখে আবার চেষ্টা করুন।")
-        } catch (e: Exception) {
-            return CoreAction.Stop("সার্ভারের সাথে যোগাযোগে সমস্যা হয়েছে। আবার চেষ্টা করুন।")
+        var outcome = callAi(endpoint, token, body)
+        if (outcome is CallOutcome.Ok && outcome.code == 401) {
+            // Token expire/batil hoyeche mone hoy: ekbar re-register kore
+            // notun token diye ekbar-i abar try. Tarporo 401 hole niche
+            // Bangla bhul bole thambo, ghurnayman try hobe na.
+            token = when (val renewed = synchronized(registerLock) { register(endpoint) }) {
+                is TokenOutcome.Ok -> renewed.token
+                is TokenOutcome.Failed -> return renewed.stop
+            }
+            outcome = callAi(endpoint, token, body)
+        }
+        val (code, responseText) = when (outcome) {
+            is CallOutcome.Ok -> outcome.code to outcome.text
+            is CallOutcome.Failed -> return outcome.stop
+        }
+        if (code == 401) {
+            return CoreAction.Stop("সার্ভার অ্যাপটাকে চিনতে পারছে না। একটু পরে আবার চেষ্টা করুন।")
         }
 
         val json = try {
@@ -94,10 +111,97 @@ class ServerDecisionMaker(
         }
     }
 
+    // --- Auto-register ---
+
+    private sealed class TokenOutcome {
+        data class Ok(val token: String) : TokenOutcome()
+        data class Failed(val stop: CoreAction.Stop) : TokenOutcome()
+    }
+
+    private sealed class CallOutcome {
+        data class Ok(val code: Int, val text: String) : CallOutcome()
+        data class Failed(val stop: CoreAction.Stop) : CallOutcome()
+    }
+
+    /** Save kora token thakle setai, na thakle register kore notun token. */
+    private fun ensureToken(endpoint: String): TokenOutcome = synchronized(registerLock) {
+        val existing = settings.deviceToken
+        if (existing.isNotBlank()) TokenOutcome.Ok(existing) else register(endpoint)
+    }
+
+    /**
+     * POST {endpoint}register {"deviceId":...} -> {"token":...}.
+     * Token pele encrypted save kore (SettingsStore) ferot dey.
+     * expiresAt alada kore rakhi na — expire hole AI call 401 dibe,
+     * tokhon re-register hoye jabe. RegisterLock dhorei chalate hobe.
+     */
+    private fun register(endpoint: String): TokenOutcome {
+        val registerUrl = endpoint.trimEnd('/') + "/register"
+        val body = JSONObject().put("deviceId", settings.deviceId).toString()
+        val (code, responseText) = try {
+            postJson(registerUrl, null, body)
+        } catch (e: Exception) {
+            return TokenOutcome.Failed(networkStop(e))
+        }
+        val json = try {
+            JSONObject(responseText)
+        } catch (e: Exception) {
+            return TokenOutcome.Failed(
+                CoreAction.Stop("সার্ভারের সাথে যোগাযোগ করা যাচ্ছে না। নেট দেখে আবার চেষ্টা করুন।")
+            )
+        }
+        val newToken = json.optString("token").trim()
+        if (code !in 200..299 || newToken.isEmpty()) {
+            val serverError = json.optString("error").trim()
+            return TokenOutcome.Failed(
+                CoreAction.Stop(
+                    serverError.ifEmpty {
+                        "সার্ভারে অ্যাপটা চেনানো যায়নি। একটু পরে আবার চেষ্টা করুন।"
+                    }
+                )
+            )
+        }
+        return try {
+            settings.deviceToken = newToken
+            TokenOutcome.Ok(newToken)
+        } catch (e: Exception) {
+            // Encrypt/save na hole plain rekhe deya jabe na.
+            TokenOutcome.Failed(
+                CoreAction.Stop("টোকেন নিরাপদে রাখা যায়নি। আবার চেষ্টা করুন।")
+            )
+        }
+    }
+
+    /** AI POST; network bhul hole Bangla Stop shoho Failed. */
+    private fun callAi(endpoint: String, token: String, body: String): CallOutcome =
+        try {
+            val (code, text) = postJson(endpoint, token, body)
+            CallOutcome.Ok(code, text)
+        } catch (e: Exception) {
+            CallOutcome.Failed(networkStop(e))
+        }
+
+    /** Network exception -> user-ke bolar moto Bangla karon. */
+    private fun networkStop(e: Exception): CoreAction.Stop = when (e) {
+        is MalformedURLException ->
+            CoreAction.Stop("সার্ভারের ঠিকানাটা ঠিক মনে হচ্ছে না। সেটিংসে ঠিকানাটা দেখুন।")
+        is SocketTimeoutException ->
+            CoreAction.Stop("সার্ভার উত্তর দিতে অনেক দেরি করছে। একটু পরে আবার চেষ্টা করুন।")
+        is UnknownHostException ->
+            CoreAction.Stop("ইন্টারনেটে সার্ভার খুঁজে পাচ্ছি না। নেট চালু আছে কিনা দেখুন।")
+        is IOException ->
+            CoreAction.Stop("সার্ভারের সাথে যোগাযোগ করা যাচ্ছে না। নেট দেখে আবার চেষ্টা করুন।")
+        else ->
+            CoreAction.Stop("সার্ভারের সাথে যোগাযোগে সমস্যা হয়েছে। আবার চেষ্টা করুন।")
+    }
+
     // --- Network ---
 
-    /** POST kore (status code, response body) ferot dey. Body size badha. */
-    private fun postJson(endpoint: String, token: String, body: String): Pair<Int, String> {
+    /**
+     * POST kore (status code, response body) ferot dey. Body size badha.
+     * [token] null hole Authorization header jay na (register call).
+     */
+    private fun postJson(endpoint: String, token: String?, body: String): Pair<Int, String> {
         val connection = URL(endpoint).openConnection() as HttpURLConnection
         try {
             connection.requestMethod = "POST"
@@ -106,7 +210,9 @@ class ServerDecisionMaker(
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("Authorization", "Bearer $token")
+            if (!token.isNullOrBlank()) {
+                connection.setRequestProperty("Authorization", "Bearer $token")
+            }
             connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
 
             val code = connection.responseCode

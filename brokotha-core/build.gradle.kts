@@ -15,8 +15,8 @@ android {
         applicationId = "com.brokotha.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.2.0"
     }
 
     sourceSets.named("main") {
@@ -49,7 +49,7 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 }
 
-// Copy the release APK to <root>/dist/voxa-0.1.1.apk so the existing
+// Copy the release APK to <root>/dist/voxa-0.2.0.apk so the existing
 // release workflow publishes it from dist/* alongside the other APK.
 tasks.matching { it.name == "assembleRelease" }.configureEach {
     doLast {
@@ -57,6 +57,6 @@ tasks.matching { it.name == "assembleRelease" }.configureEach {
             .file("outputs/apk/release/brokotha-core-release.apk").get().asFile
         val distDir = rootProject.layout.projectDirectory.dir("dist").asFile
         distDir.mkdirs()
-        apk.copyTo(distDir.resolve("voxa-0.1.1.apk"), overwrite = true)
+        apk.copyTo(distDir.resolve("voxa-0.2.0.apk"), overwrite = true)
     }
 }
