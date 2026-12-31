@@ -57,6 +57,9 @@
     <string name="api_key">API key</string>
     <string name="api_key_saved">API key saved. Type a new one to replace it.</string>
     <string name="api_key_optional">API key, if your server needs one</string>
+    <string name="gemini_key_hint">Gemini Key %1$d</string>
+    <string name="gemini_key_saved_hint">Gemini Key %1$d saved ✓ — type a new one to replace it</string>
+    <string name="gemini_vault_note">Your keys are encrypted in this phone’s Keystore vault and are never shown again. They never go to chat or our server — only to Google when Gemini is used. If one key reaches its limit, the next one is used automatically.</string>
     <string name="get_api_key">Get an API key</string>
     <string name="remove_key">Remove this AI</string>
     <string name="model_name">Model name</string>

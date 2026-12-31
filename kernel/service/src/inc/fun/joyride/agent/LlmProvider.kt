@@ -37,7 +37,8 @@ internal enum class LlmProvider(
     val shortLabel get() = label.substringBefore(" (")
 
     companion object {
-        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: CHATGPT
+        /** Gemini is the default AI; ChatGPT sign-in is not the fallback. */
+        fun of(id: String?) = entries.firstOrNull { it.id == id } ?: GEMINI
     }
 }
 
@@ -45,14 +46,19 @@ internal enum class LlmProvider(
 internal class LlmConfig(
     val provider: LlmProvider, val baseUrl: String, val model: String, val key: String,
     val vision: Boolean = true, val speak: Boolean = true,
+    /** Key Vault slot (1..3) for Gemini's three keys; 0 for every other provider. */
+    val slot: Int = 0,
 ) {
-    fun with(model: String) = LlmConfig(provider, baseUrl, model, key, vision, speak)
+    fun with(model: String) = LlmConfig(provider, baseUrl, model, key, vision, speak, slot)
+
+    /** Stable name for rests and logs, per vault slot. Never carries the key itself. */
+    val identity get() = if (slot > 0) provider.id + "#" + slot else provider.id
 
     /** Runs on this phone or on the user's own network, so nothing goes to a company. */
     val isLocal get() = provider == LlmProvider.ON_PHONE ||
         (provider == LlmProvider.CUSTOM && Endpoint.isLocal(runCatching { URI(baseUrl).host }.getOrNull().orEmpty()))
 
-    override fun toString() = "LlmConfig(${provider.id}, $model)"
+    override fun toString() = "LlmConfig($identity, $model)"
 }
 
 internal object Credentials {

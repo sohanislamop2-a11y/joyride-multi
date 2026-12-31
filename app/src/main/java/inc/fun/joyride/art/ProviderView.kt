@@ -56,6 +56,14 @@ internal class ProviderView(context: Context, private val settings: LlmSettings,
     private val find = link(R.string.find_server) { findServer() }
     private val url = field(R.string.server_address, InputType.TYPE_TEXT_VARIATION_URI)
     private val key = field(R.string.api_key, InputType.TYPE_TEXT_VARIATION_PASSWORD)
+    // Gemini takes up to three keys in the vault; they rotate when one hits its limit.
+    // Fields are always blank: a saved key is never shown again, only its hint says so.
+    private val geminiKeys = (1..3).map { slot ->
+        field(R.string.api_key, InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {
+            hint = context.getString(R.string.gemini_key_hint, slot)
+        }
+    }
+    private val vaultNote = context.label(context.getString(R.string.gemini_vault_note), 14)
     private val getKey = link(R.string.get_api_key) { provider.keyUrl?.let(actions::open) }
     private val model = field(R.string.model_name, InputType.TYPE_TEXT_VARIATION_URI)
     private val browse = link(R.string.browse_models) { loadModels() }
@@ -78,7 +86,12 @@ internal class ProviderView(context: Context, private val settings: LlmSettings,
     private val status = context.label("").apply { accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE }
     private val primary = context.pill("") { submit(main = true) }
     private val backup = context.pill(context.getString(R.string.save_as_backup), false) { submit(main = false) }
-    private val anyway = context.pill(context.getString(R.string.save_anyway), false) { config()?.let { actions.save(it, main = true) } }
+    private val anyway = context.pill(context.getString(R.string.save_anyway), false) {
+        config()?.let {
+            persistGeminiKeys()
+            actions.save(it, main = true)
+        }
+    }
 
     init {
         orientation = VERTICAL
@@ -95,6 +108,8 @@ internal class ProviderView(context: Context, private val settings: LlmSettings,
         addView(find, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         addView(url, row(14))
         addView(key, row(14))
+        geminiKeys.forEachIndexed { index, field -> addView(field, row(if (index == 0) 14 else 10)) }
+        addView(vaultNote, row(10))
         addView(getKey, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         addView(model, row(6))
         addView(browse, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
@@ -151,14 +166,15 @@ internal class ProviderView(context: Context, private val settings: LlmSettings,
     }
 
     private fun select(next: LlmProvider) {
+        // No ChatGPT login: Gemini is the default, and ChatGPT always lands there.
+        if (next == LlmProvider.CHATGPT) return select(LlmProvider.GEMINI)
         provider = next
-        val chatGpt = next == LlmProvider.CHATGPT
+        val gemini = next == LlmProvider.GEMINI
         val local = next == LlmProvider.ON_PHONE
         val server = next == LlmProvider.CUSTOM
-        val online = !chatGpt && !local
+        val online = !local
         choice.text = context.getString(R.string.provider_choice, next.label)
         about.text = when {
-            chatGpt -> context.getString(R.string.sharing_notice)
             local -> context.getString(if (phone.supported) R.string.phone_notice else R.string.phone_unsupported)
             server -> context.getString(R.string.server_notice)
             else -> context.getString(R.string.provider_notice, next.label)
@@ -166,21 +182,29 @@ internal class ProviderView(context: Context, private val settings: LlmSettings,
         find.shown(server)
         url.shown(server)
         url.setText(settings.baseUrl(next))
-        key.shown(online)
+        key.shown(online && !gemini)
         key.setText("")
         key.setHint(when {
             settings.hasKey(next) -> R.string.api_key_saved
             server -> R.string.api_key_optional
             else -> R.string.api_key
         })
+        geminiKeys.forEachIndexed { index, field ->
+            val slot = index + 1
+            field.shown(gemini)
+            field.setText("")
+            field.hint = context.getString(
+                if (settings.hasGeminiKey(slot)) R.string.gemini_key_saved_hint else R.string.gemini_key_hint, slot)
+        }
+        vaultNote.shown(gemini)
         getKey.shown(next.keyUrl != null)
         model.shown(online)
         model.setText(settings.model(next))
         browse.shown(online)
         phoneChoice.shown(local && phone.supported)
-        pictures.shown(!chatGpt)
+        pictures.shown(true)
         pictures.isChecked = settings.vision(next)
-        aloud.shown(!chatGpt)
+        aloud.shown(true)
         show("")
         showPhone()
         showOrder()
@@ -207,12 +231,8 @@ internal class ProviderView(context: Context, private val settings: LlmSettings,
         val local = provider == LlmProvider.ON_PHONE
         val waiting = local && !phone.ready(phoneModel)
         anyway.shown(canKeep && !busy && !local)
-        backup.shown(!busy && !waiting && provider != LlmProvider.CHATGPT && hasMain && (!local || phone.supported))
-        primary.text = context.getString(when {
-            busy -> R.string.testing
-            provider == LlmProvider.CHATGPT -> R.string.use_chatgpt
-            else -> R.string.save_and_test
-        })
+        backup.shown(!busy && !waiting && hasMain && (!local || phone.supported))
+        primary.text = context.getString(if (busy) R.string.testing else R.string.save_and_test)
         primary.shown(!local || phone.supported)
         primary.isEnabled = !busy
         primary.alpha = if (busy) .6f else 1f
@@ -314,7 +334,8 @@ internal class ProviderView(context: Context, private val settings: LlmSettings,
     }
 
     private fun chooseProvider() {
-        val list = LlmProvider.entries
+        // ChatGPT is not offered: no login, Gemini is the default.
+        val list = LlmProvider.entries.filter { it != LlmProvider.CHATGPT }
         dialog = AlertDialog.Builder(context).setTitle(R.string.choose_ai)
             .setSingleChoiceItems(list.map {
                 if (settings.isSetUp(it)) context.getString(R.string.saved_mark, it.label) else it.label
@@ -334,18 +355,35 @@ internal class ProviderView(context: Context, private val settings: LlmSettings,
             return LlmConfig(provider, "", phoneModel, "", pictures.isChecked, aloud.isChecked)
         val address = if (provider == LlmProvider.CUSTOM) Endpoint.clean(url.text.toString()) ?: return wrong(R.string.bad_address)
             else provider.baseUrl
-        val typed = key.text.toString().trim()
-        if (!Credentials.validKey(typed)) return wrong(R.string.bad_key)
-        val secret = typed.ifEmpty { settings.key(provider) }
+        // Gemini: test with the first filled key, or the first saved one when all fields are blank.
+        // The slot travels with the config so saving it cannot land in the wrong vault slot.
+        val gemini = provider == LlmProvider.GEMINI
+        val typedKeys = if (gemini)
+            geminiKeys.map { it.text.toString().trim() }.filter { it.isNotEmpty() }
+        else listOf(key.text.toString().trim()).filter { it.isNotEmpty() }
+        if (typedKeys.any { !Credentials.validKey(it) }) return wrong(R.string.bad_key)
+        val secret = typedKeys.firstOrNull() ?: settings.key(provider)
         if (secret.isEmpty() && provider != LlmProvider.CUSTOM) return wrong(R.string.missing_key)
+        val slot = if (!gemini) 0 else
+            geminiKeys.indexOfFirst { it.text.toString().trim().isNotEmpty() }.let { if (it >= 0) it + 1 else 0 }
+                .takeIf { it > 0 } ?: (1..3).firstOrNull { settings.hasGeminiKey(it) } ?: 0
         val name = model.text.toString().trim()
         if (needsModel && !Credentials.validModel(name)) return wrong(R.string.bad_model)
-        return LlmConfig(provider, address, name, secret, pictures.isChecked, aloud.isChecked)
+        return LlmConfig(provider, address, name, secret, pictures.isChecked, aloud.isChecked, slot)
+    }
+
+    /** Every filled Gemini field goes to its vault slot (1..3). Blank fields keep their saved key. */
+    private fun persistGeminiKeys() {
+        if (provider != LlmProvider.GEMINI) return
+        geminiKeys.forEachIndexed { index, field ->
+            val typed = field.text.toString().trim()
+            if (typed.isNotEmpty()) settings.saveGeminiKey(index + 1, typed)
+        }
     }
 
     private fun submit(main: Boolean) {
         if (busy || importing) return
-        if (provider == LlmProvider.CHATGPT) return actions.useChatGpt()
+        if (provider == LlmProvider.CHATGPT) return select(LlmProvider.GEMINI)
         if (provider == LlmProvider.ON_PHONE && !phone.ready(phoneModel)) return preparePhone()
         val config = config() ?: return
         busy = true
@@ -354,6 +392,7 @@ internal class ProviderView(context: Context, private val settings: LlmSettings,
             busy = false
             if (!isAttachedToWindow) return@test
             if (problem != null) return@test show(problem, canKeep = true)
+            persistGeminiKeys()
             actions.save(config, main)
             if (!main) {
                 key.setText("")

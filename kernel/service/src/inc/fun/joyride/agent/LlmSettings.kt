@@ -30,13 +30,81 @@ internal class LlmSettings(private val context: Context) : RestBook {
     fun model(provider: LlmProvider) = store.getString("model." + provider.id, null) ?: provider.defaultModel
     fun vision(provider: LlmProvider) = store.getBoolean("vision." + provider.id, true) // capability; capture policy is text-first in AgentPeer
     fun baseUrl(provider: LlmProvider) = if (provider == LlmProvider.CUSTOM) store.getString("url", null).orEmpty() else provider.baseUrl
-    fun hasKey(provider: LlmProvider) = store.contains("key." + provider.id)
+    fun hasKey(provider: LlmProvider) =
+        if (provider == LlmProvider.GEMINI) geminiKeyCount() > 0 else store.contains("key." + provider.id)
 
     fun key(provider: LlmProvider): String {
-        val saved = store.getString("key." + provider.id, null) ?: return ""
+        // Gemini's single-key view is its first saved vault slot.
+        if (provider == LlmProvider.GEMINI)
+            return (1..GEMINI_SLOTS).firstNotNullOfOrNull { geminiKey(it).takeIf { it.isNotEmpty() } } ?: ""
+        return decryptStored("key." + provider.id)
+    }
+
+    // ---- Gemini Key Vault: three keys the user pastes in the app, rotated round-robin. ----
+    // Slots live encrypted at key.gemini.1/2/3; the old single key.gemini reads as slot 1.
+
+    private fun geminiPref(slot: Int) = "key.gemini." + slot.coerceIn(1, GEMINI_SLOTS)
+
+    fun hasGeminiKey(slot: Int): Boolean {
+        val slot = slot.coerceIn(1, GEMINI_SLOTS)
+        return store.contains(geminiPref(slot)) || (slot == 1 && store.contains("key.gemini"))
+    }
+
+    fun geminiKey(slot: Int): String {
+        val slot = slot.coerceIn(1, GEMINI_SLOTS)
+        val saved = decryptStored(geminiPref(slot))
+        // Slot 1 falls back to the legacy single key until the vault writes that slot.
+        return if (saved.isNotEmpty() || slot != 1) saved else decryptStored("key.gemini")
+    }
+
+    /** Save one vault slot; an empty key clears that slot. Keys only ever come from the app. */
+    fun saveGeminiKey(slot: Int, key: String) {
+        val slot = slot.coerceIn(1, GEMINI_SLOTS)
+        val clean = key.trim()
+        val edit = store.edit()
+        if (clean.isEmpty()) {
+            edit.remove(geminiPref(slot))
+            if (slot == 1) edit.remove("key.gemini")
+        } else {
+            edit.putString(geminiPref(slot), encrypt(clean))
+            // The vault slot replaces the legacy key, so a stale one cannot resurface.
+            if (slot == 1) edit.remove("key.gemini")
+            if (!store.contains("added.gemini")) edit.putLong("added.gemini", System.currentTimeMillis())
+        }
+        edit.apply()
+    }
+
+    fun geminiKeyCount(): Int = (1..GEMINI_SLOTS).count { hasGeminiKey(it) }
+
+    /** The vault slot the next rotation starts from, persisted across sessions. */
+    val nextGeminiSlot: Int
+        get() = store.getInt("vault.next", 1).takeIf { it in 1..GEMINI_SLOTS } ?: 1
+
+    /**
+     * Every saved Gemini key as its own config, starting at [nextGeminiSlot] and wrapping.
+     * Each call moves the rotation on, so consecutive sessions start on the next key.
+     */
+    fun geminiConfigs(): List<LlmConfig> = geminiConfigs(advance = true)
+
+    private fun geminiConfigs(advance: Boolean): List<LlmConfig> {
+        val start = nextGeminiSlot
+        val rotated = (0 until GEMINI_SLOTS).map { (start - 1 + it) % GEMINI_SLOTS + 1 }
+        val configs = rotated.mapNotNull { slot ->
+            geminiKey(slot).takeIf { it.isNotEmpty() }?.let { key ->
+                LlmConfig(LlmProvider.GEMINI, baseUrl(LlmProvider.GEMINI), model(LlmProvider.GEMINI),
+                    key, vision(LlmProvider.GEMINI), speak, slot)
+            }
+        }
+        if (advance && configs.isNotEmpty())
+            store.edit().putInt("vault.next", configs.first().slot % GEMINI_SLOTS + 1).apply()
+        return configs
+    }
+
+    private fun decryptStored(pref: String): String {
+        val saved = store.getString(pref, null) ?: return ""
         return runCatching { decrypt(saved) }.getOrElse {
             // The keystore can be reset, for example by a restore. The value is useless then.
-            store.edit().remove("key." + provider.id).apply()
+            store.edit().remove(pref).apply()
             ""
         }
     }
@@ -51,18 +119,36 @@ internal class LlmSettings(private val context: Context) : RestBook {
         if (main) edit.putString("provider", id)
         if (!store.contains("added.$id")) edit.putLong("added.$id", System.currentTimeMillis())
         if (config.provider == LlmProvider.CUSTOM) edit.putString("url", config.baseUrl)
-        if (config.key.isEmpty()) edit.remove("key.$id") else edit.putString("key.$id", encrypt(config.key))
+        if (config.provider == LlmProvider.GEMINI) {
+            // Into its vault slot (slot 0 means the first), never the legacy single key.
+            val slot = if (config.slot in 1..GEMINI_SLOTS) config.slot else 1
+            val clean = config.key.trim()
+            if (clean.isEmpty()) {
+                edit.remove(geminiPref(slot))
+                if (slot == 1) edit.remove("key.gemini")
+            } else {
+                edit.putString(geminiPref(slot), encrypt(clean))
+                if (slot == 1) edit.remove("key.gemini")
+            }
+        } else if (config.key.isEmpty()) edit.remove("key.$id")
+        else edit.putString("key.$id", encrypt(config.key))
         edit.apply()
     }
 
     fun forget(provider: LlmProvider) {
         val edit = store.edit().remove("key." + provider.id).remove("added." + provider.id)
         if (provider == LlmProvider.CUSTOM) edit.remove("url")
+        if (provider == LlmProvider.GEMINI) {
+            // The whole vault goes, legacy key and rotation included.
+            for (slot in 1..GEMINI_SLOTS) edit.remove(geminiPref(slot))
+            edit.remove("vault.next")
+        }
         edit.apply()
     }
 
-    /** The line of AIs as the user sees it, starting with the main one. */
-    fun order(): List<LlmProvider> = (plan() ?: afterSkydive())?.configs.orEmpty().map { it.provider }
+    /** The line of AIs as the user sees it, starting with the main one. Reading it rotates nothing. */
+    fun order(): List<LlmProvider> =
+        (plan(advance = false) ?: afterSkydive(advance = false))?.configs.orEmpty().map { it.provider }.distinct()
 
     private fun config(provider: LlmProvider) =
         LlmConfig(provider, baseUrl(provider), model(provider), key(provider), vision(provider), speak)
@@ -70,6 +156,7 @@ internal class LlmSettings(private val context: Context) : RestBook {
     /** Whether this provider has everything it needs. ChatGPT tracks its own sign-in. */
     fun isSetUp(provider: LlmProvider): Boolean = model(provider).isNotEmpty() && when (provider) {
         LlmProvider.CHATGPT -> false
+        LlmProvider.GEMINI -> geminiKeyCount() > 0
         LlmProvider.ON_PHONE -> store.contains("added." + provider.id) && OnPhoneModels(context).ready(model(provider))
         LlmProvider.CUSTOM -> baseUrl(provider).isNotEmpty()
         else -> hasKey(provider)
@@ -77,24 +164,51 @@ internal class LlmSettings(private val context: Context) : RestBook {
 
     val ready get() = isSetUp(provider)
 
-    /** The AIs to use, in order, or null for ChatGPT's own Skydive. */
-    fun plan(): LlmPlan? {
+    /**
+     * The AIs to use, in order, or null for ChatGPT's own Skydive. Gemini's vault keys lead
+     * whenever Gemini is chosen — and also when ChatGPT is, since there is no ChatGPT login:
+     * with a vault key saved the plan is Gemini's, and only an empty vault falls to Skydive.
+     */
+    fun plan(): LlmPlan? = plan(advance = true)
+
+    private fun plan(advance: Boolean): LlmPlan? {
         val chosen = provider
-        if (chosen == LlmProvider.CHATGPT) return null
+        if (chosen == LlmProvider.CHATGPT || chosen == LlmProvider.GEMINI) {
+            val gemini = geminiConfigs(advance)
+            if (gemini.isNotEmpty()) {
+                val rest = if (autoSwitch) backups(gemini.first(), advance) else emptyList()
+                return LlmPlan(gemini + rest, autoSwitch)
+            }
+            if (chosen == LlmProvider.CHATGPT) return null
+            // Gemini chosen with an empty vault keeps the old single-config plan, so the
+            // missing key surfaces as the setup error it is instead of a silent switch.
+        }
         val main = config(chosen)
-        return LlmPlan(if (autoSwitch) listOf(main) + backups(main) else listOf(main), autoSwitch)
+        return LlmPlan(if (autoSwitch) listOf(main) + backups(main, advance) else listOf(main), autoSwitch)
     }
 
     /** What takes over when Skydive's own limit is reached. */
-    fun afterSkydive(): LlmPlan? {
+    fun afterSkydive(): LlmPlan? = afterSkydive(advance = true)
+
+    private fun afterSkydive(advance: Boolean): LlmPlan? {
         if (!autoSwitch) return null
-        return backups(null).takeIf { it.isNotEmpty() }?.let { LlmPlan(it, true) }
+        return backups(null, advance).takeIf { it.isNotEmpty() }?.let { LlmPlan(it, true) }
     }
 
     // In the order the user added them, with the slower models on their own devices last.
-    private fun backups(main: LlmConfig?) = LlmProvider.entries.filter { it != main?.provider && isSetUp(it) }.map(::config)
+    // Gemini joins as all its vault configs, in rotation order, at its added place.
+    private fun backups(main: LlmConfig?, advance: Boolean) = LlmProvider.entries
+        .filter { it != main?.provider && isSetUp(it) }
+        .flatMap { provider ->
+            when {
+                // Someone who chose a private model did not agree to send the screen to a
+                // company, and their plan must not spend a vault rotation either.
+                provider == LlmProvider.GEMINI && main?.isLocal == true -> emptyList()
+                provider == LlmProvider.GEMINI -> geminiConfigs(advance)
+                else -> listOf(config(provider))
+            }
+        }
         .sortedWith(compareBy({ it.isLocal }, { store.getLong("added." + it.provider.id, 0) }))
-        // Someone who chose a private model did not agree to send the screen to a company.
         .filter { main?.isLocal != true || it.isLocal }
 
     override fun until(name: String) = store.getLong("rest.$name", 0)
@@ -119,5 +233,10 @@ internal class LlmSettings(private val context: Context) : RestBook {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, secret(), GCMParameterSpec(128, data.copyOf(12)))
         return String(cipher.doFinal(data, 12, data.size - 12))
+    }
+
+    private companion object {
+        /** How many Gemini keys the vault holds. */
+        const val GEMINI_SLOTS = 3
     }
 }

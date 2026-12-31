@@ -57,6 +57,9 @@
     <string name="api_key">API কী</string>
     <string name="api_key_saved">API কী সংরক্ষিত হয়েছে। বদলাতে নতুন একটি লিখুন।</string>
     <string name="api_key_optional">API কী, যদি আপনার সার্ভারের দরকার হয়</string>
+    <string name="gemini_key_hint">Gemini কী %1$d</string>
+    <string name="gemini_key_saved_hint">Gemini কী %1$d সংরক্ষিত ✓ — বদলাতে নতুন কী লিখুন</string>
+    <string name="gemini_vault_note">আপনার কীগুলো এই ফোনের Keystore ভল্টে এনক্রিপ্ট করে রাখা হয়, আর কখনো দেখানো হয় না। কী চ্যাটে বা আমাদের সার্ভারে যায় না — শুধু Gemini ব্যবহারের সময় Google-এর কাছে যায়। একটা কী-এর সীমা শেষ হলে পরেরটা নিজে থেকেই ব্যবহার হবে।</string>
     <string name="get_api_key">API কী নিন</string>
     <string name="remove_key">এই AI সরিয়ে ফেলুন</string>
     <string name="model_name">মডেলের নাম</string>

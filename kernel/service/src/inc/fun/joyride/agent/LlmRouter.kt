@@ -19,12 +19,13 @@ internal class Answer(val text: String, val config: LlmConfig)
 /** The chosen AI first, then the user's other AIs in the order to try them. */
 internal class LlmPlan(val configs: List<LlmConfig>, val autoSwitch: Boolean) {
     val main get() = configs.first()
-    override fun toString() = "LlmPlan(${configs.joinToString { it.provider.id }})"
+    override fun toString() = "LlmPlan(${configs.joinToString { LlmRouter.identity(it) }})"
 }
 
 /**
- * Keeps a task going when a limit is reached: first the same provider's other models, then the
- * next provider the user set up. Each step starts from the user's own choice again once it has rested.
+ * Keeps a task going when a limit is reached: first the same provider's other keys, then its
+ * other models, then the next provider the user set up. Each step starts from the user's own
+ * choice again once it has rested.
  */
 internal class LlmRouter(
     private val plan: LlmPlan,
@@ -37,7 +38,8 @@ internal class LlmRouter(
     private val switched: (from: LlmConfig, to: LlmConfig, why: Failure?) -> Unit = { _, _, _ -> },
 ) {
     private val runners = mutableMapOf<String, Runner>()
-    private val lists = mutableMapOf<LlmProvider, List<LlmConfig>>()
+    // Backup models per identity (gemini#1, gemini#2, ...): each key may see a different list.
+    private val lists = mutableMapOf<String, List<LlmConfig>>()
     // Wrong keys and unusable models are only skipped until the session ends. The user may fix them.
     private val dead = mutableSetOf<String>()
     @Volatile private var running: Runner? = null
@@ -82,18 +84,21 @@ internal class LlmRouter(
     /** Set the model aside. False when switching would not help or would not be right. */
     private fun skip(pick: LlmConfig, e: LlmException): Boolean {
         val model = name(pick)
-        val provider = pick.provider.id
+        // One key's trouble must not sideline the user's other keys for the same provider:
+        // account-level failures rest or kill this identity only (gemini#1, not all of Gemini),
+        // so rotation moves on to the next key.
+        val identity = LlmRouter.identity(pick)
         // Models taken from a list were never tested. A refusal of the request itself only rules out that one.
         val guessed = plan.configs.none { name(it) == model }
         when (e.failure) {
             Failure.LIMIT -> book.rest(model, e.until ?: (now() + 60_000))
             Failure.SERVER -> book.rest(model, now() + 60_000)
-            Failure.CREDIT -> book.rest(provider, now() + 3_600_000)
-            Failure.AUTH -> dead += provider
+            Failure.CREDIT -> book.rest(identity, now() + 3_600_000)
+            Failure.AUTH -> dead += identity
             Failure.MISSING -> dead += model
             Failure.NETWORK -> {
                 if (plan.configs.size == 1) return false
-                book.rest(provider, now() + 30_000)
+                book.rest(identity, now() + 30_000)
             }
             Failure.DECLINED -> return false
             Failure.OTHER -> if (guessed) dead += model else return false
@@ -103,17 +108,28 @@ internal class LlmRouter(
 
     private fun next(): LlmConfig? = candidates().firstOrNull { !isDead(it) && readyAt(it) <= now() }
 
-    // Lazy on purpose: a provider's list is only fetched once its chosen model is unavailable.
+    // Lazy on purpose: a key's model list is only fetched once its chosen model is unavailable.
     private fun candidates(): Sequence<LlmConfig> = sequence {
-        for (config in plan.configs) {
+        // Consecutive configs of one provider are its separate keys (gemini#1, #2, #3). Their
+        // chosen models all come before any backup model, so a limit on one key rotates to the
+        // next key instead of spending more calls on the limited key. Backups still precede the
+        // next provider, as before.
+        val sameProvider = mutableListOf<LlmConfig>()
+        for ((index, config) in plan.configs.withIndex()) {
             yield(config)
             if (!plan.autoSwitch) return@sequence
-            if (config.provider.id !in dead && !(resting(config.provider.id) && config.provider != LlmProvider.OPENROUTER))
-                yieldAll(backups(config))
+            sameProvider += config
+            if (plan.configs.getOrNull(index + 1)?.provider == config.provider) continue
+            for (member in sameProvider) {
+                val identity = LlmRouter.identity(member)
+                if (identity !in dead && !(resting(identity) && member.provider != LlmProvider.OPENROUTER))
+                    yieldAll(backups(member))
+            }
+            sameProvider.clear()
         }
     }
 
-    private fun backups(config: LlmConfig): List<LlmConfig> = lists.getOrPut(config.provider) {
+    private fun backups(config: LlmConfig): List<LlmConfig> = lists.getOrPut(identity(config)) {
         if (config.provider == LlmProvider.ON_PHONE) return@getOrPut emptyList()
         val all = runCatching { models(config) }.getOrDefault(emptyList())
         Backups.order(config.provider, config.model, all, config.vision).map(config::with)
@@ -122,13 +138,14 @@ internal class LlmRouter(
     private fun resting(name: String) = book.until(name) > now()
 
     private fun readyAt(config: LlmConfig): Long {
-        // OpenRouter's free models keep working without credit.
+        // OpenRouter's free models keep working without credit. The account rest is this
+        // key's alone, so a resting gemini#1 never holds back gemini#2 or gemini#3.
         val account = if (config.provider == LlmProvider.OPENROUTER && config.model.endsWith(":free")) 0L
-            else book.until(config.provider.id)
+            else book.until(identity(config))
         return maxOf(account, book.until(name(config)))
     }
 
-    private fun isDead(config: LlmConfig) = config.provider.id in dead || name(config) in dead
+    private fun isDead(config: LlmConfig) = identity(config) in dead || name(config) in dead
 
     private fun soonest() = candidates().filterNot(::isDead).map { readyAt(it) to it }.minByOrNull { it.first }
 
@@ -149,6 +166,11 @@ internal class LlmRouter(
     companion object {
         /** A short limit is cheaper to sit out than to fail the task. */
         const val PATIENCE_MS = 45_000L
-        fun name(config: LlmConfig) = config.provider.id + "/" + config.model
+
+        /** One key of a provider: gemini#1, gemini#2, gemini#3; unslotted providers keep their id. */
+        fun identity(config: LlmConfig) = config.identity
+
+        /** Unique per key and model, so rests and runners never leak between keys. */
+        fun name(config: LlmConfig) = identity(config) + "/" + config.model
     }
 }
