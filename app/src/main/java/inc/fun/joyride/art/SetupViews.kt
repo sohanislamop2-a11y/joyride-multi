@@ -144,11 +144,11 @@ internal class WelcomeView(context: Context, opened: Boolean, private val next: 
         visibility = INVISIBLE
         addView(copy)
     }
-    private val hint = context.label("Drag the blue dot to open the package").apply {
+    private val hint = context.label("নীল ডটটা টানো — না টানলেও নিজে খুলবে").apply {
         minimumHeight = context.dp(48)
         gravity = Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM
     }
-    private val action = context.pill("Next", tap = next).apply { visibility = INVISIBLE }
+    private val action = context.pill("পরের ধাপ", tap = next).apply { visibility = INVISIBLE }
     private val still = context.still()
     private var art: SkyView? = null
     private var ready = false
@@ -190,6 +190,16 @@ internal class WelcomeView(context: Context, opened: Boolean, private val next: 
             target.setOnClickListener { if (ready) next() else art?.advanceIntro() }
             target.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         }
+        // Boss: first interface sundor thakbe, kintu 3-4 min atke thakbe na.
+        // Drag na korleo intro nije egobe, koyek second-e Next button asbe.
+        postDelayed({ if (!ready) art?.advanceIntro() }, 1800)
+        postDelayed({ if (!ready) art?.advanceIntro() }, 3200)
+        postDelayed({
+            if (!ready) {
+                reveal(UnwrapMotion.READ)
+                ready = true
+            }
+        }, 5000)
     }
 
     override fun failed() {
