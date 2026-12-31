@@ -15,8 +15,8 @@ android {
         applicationId = "inc.fun.joyride.bangla"
         minSdk = 26
         targetSdk = 37
-        versionCode = 44
-        versionName = "0.4.4"
+        versionCode = 45
+        versionName = "0.4.5"
         // x86_64 covers emulators and Chromebooks.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -68,4 +68,26 @@ dependencies {
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
+}
+
+// CI diagnostics: surface Kotlin compile errors as annotations (logs need auth).
+val printCompileErrors = tasks.register("printCompileErrors") {
+    doLast {
+        val home = System.getProperty("user.home")
+        val dirs = listOf(file("$home/.kotlin/daemon"), layout.buildDirectory.dir("kotlin").get().asFile, layout.buildDirectory.dir("reports").get().asFile)
+        var shown = 0
+        dirs.forEach { dir ->
+            if (dir.exists()) dir.walkTopDown().filter { it.isFile && it.length() < 2_000_000 }.forEach { f ->
+                runCatching { f.readLines() }.getOrDefault(emptyList()).forEach { line ->
+                    if (shown < 40 && (line.contains("error:") || line.startsWith("e: ") || line.contains(".kt:"))) {
+                        println("::error::" + line.take(300)); shown++
+                    }
+                }
+            }
+        }
+        if (shown == 0) println("::error::no compile error lines found in daemon/build dirs")
+    }
+}
+tasks.matching { it.name.startsWith("compile") && it.name.contains("Kotlin") }.configureEach {
+    finalizedBy(printCompileErrors)
 }
