@@ -83,7 +83,7 @@ internal class AgentLoop(
         // Phase 5 step check: the last physical action sent and the screen it
         // was sent on, so the next look can tell whether anything changed.
         var prevPhysicalSignature: String? = null
-        var prevFingerprint: String? = null
+        var prevFingerprint: Int? = null
         var noChange = 0
         repeat(maxSteps) { step ->
             // A progress-save failure must never break the loop.
@@ -94,7 +94,7 @@ internal class AgentLoop(
             val look = visible() ?: return Outcome.Failed("I can't use this screen. Finish it yourself, then ask me again.")
             // Step check: compare this look with the screen the previous
             // physical action (not Wait/Say) was sent on.
-            val fingerprint = look.app + "|" + look.listing.hashCode()
+            val fingerprint = Phase5.fingerprint(look.app, look.listing)
             val prevSignature = prevPhysicalSignature
             if (prevSignature != null) {
                 // Consumed by this look; only a new physical action re-arms it,
@@ -102,7 +102,7 @@ internal class AgentLoop(
                 prevPhysicalSignature = null
                 if (fingerprint == prevFingerprint) {
                     noChange++
-                    if (noChange >= 2) {
+                    if (Phase5.stepVerdict(false, noChange) == Phase5.Verdict.ASK) {
                         onFailure("On ${look.app}, screen did not change after $prevSignature twice; try a different control or approach.")
                         open = task
                         return Outcome.Question(
@@ -121,7 +121,7 @@ internal class AgentLoop(
                 if (step > 0) append("The task is still: ").append(task).append("\n\n")
                 append("Screen ").append(look.width).append(" by ").append(look.height).append(" pixels, app ")
                     .append(look.app).append(".\n")
-                    .append(look.listing.ifEmpty { "No readable items on this screen." }.take(6000))
+                    .append(Phase5.capListing(look.listing.ifEmpty { "No readable items on this screen." }))
             }
             val reply = ask(history + Message(Role.USER, prompt, look.image))
             // Keep what happened, but only ever send the newest screen.

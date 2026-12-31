@@ -445,8 +445,15 @@ internal class AgentPeer(
 
     /** Phase 5 resume: "চালাও" bolle save kora kaj continue; limit seshe progress save thake. */
     private suspend fun runLoop(words: String): Outcome {
+        // Claude Code review fix: stale resume (24h+) expire, khali resume-e friendly uttor.
+        if (settings.resumeTask.isNotBlank() && settings.resumeAt > 0 &&
+            System.currentTimeMillis() - settings.resumeAt > 24L * 60 * 60 * 1000) settings.clearResume()
+        if (Phase5.isContinuePhrase(words) && settings.resumeTask.isBlank() && !loop.hasPendingSafety())
+            return Outcome.Done("Save kora kaj nai, Boss. Notun kaj bolun.", true)
         val effective = if (Phase5.isContinuePhrase(words) && settings.resumeTask.isNotBlank())
-            "Continue the saved task from where it stopped: " + settings.resumeTask else words
+            "Continue the saved task from where it stopped (already done about " +
+                settings.resumeSteps + " steps; do not repeat finished steps, judge by the screen): " +
+                settings.resumeTask else words
         return try {
             val outcome = loop.run(effective)
             if (outcome is Outcome.Done && outcome.success) settings.clearResume()

@@ -150,7 +150,7 @@ internal class SettingsView(context: Context, private val llm: LlmSettings, priv
         }
         section("প্রোভাইডার পুল · ভিশন / শুধু টেক্সট") {
             addView(providers, MATCH_PARENT, WRAP_CONTENT)
-            addView(context.pill("তোমার AI বেছে নাও", false) { actions.chooseProvider() },
+            addView(context.pill("AI key সার্ভারে থাকে", false) { actions.chooseProvider() },
                 LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = context.dp(10) })
             rebuildProviders()
         }

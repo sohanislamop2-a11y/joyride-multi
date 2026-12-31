@@ -76,12 +76,9 @@ class MainActivity : ComponentActivity() {
     private val trialExpired get() = !trialActive &&
         (account.getBoolean("trial_used", false) || account.getLong("trial_started_at", 0L) > 0L)
     private val authorized get() = loggedIn || trialActive
-    // Gemini key ready thakle provider screen skip: soja ACCESS/HOME.
-    private val afterAuthPage get() = when {
-        !ready -> Page.PROVIDER
-        setup.getBoolean("finished", false) -> Page.HOME
-        else -> Page.ACCESS
-    }
+    // Boss order: key screen app-e na, key server-e thakbe. Login/trial-er pore soja ACCESS/HOME.
+    private val afterAuthPage get() =
+        if (setup.getBoolean("finished", false)) Page.HOME else Page.ACCESS
     private val live get() = SkydiveForeground.active != null
     private val connected get() = SkydiveWindows.instance != null
     private val controls by lazy { ComponentName(this, SkydiveWindows::class.java) }
@@ -143,7 +140,7 @@ class MainActivity : ComponentActivity() {
             !authorized -> Page.LOGIN
             // Restore an in-progress screen, but never the welcome/login/legacy pages.
             saved != null && saved != Page.WELCOME && saved != Page.LOGIN &&
-                saved != Page.SIGN_IN -> saved
+                saved != Page.SIGN_IN && saved != Page.PROVIDER -> saved
             else -> afterAuthPage
         })
     }
@@ -241,7 +238,7 @@ class MainActivity : ComponentActivity() {
                         accessStep = AccessStep.INTRO
                         show(Page.ACCESS, rebuild = true)
                     }
-                    AccessStep.INTRO -> if (pendingStart) skip() else show(Page.PROVIDER)
+                    AccessStep.INTRO -> if (pendingStart) skip() else show(Page.HOME)
                 }
             }
             else -> Unit
@@ -268,18 +265,13 @@ class MainActivity : ComponentActivity() {
             signInError = null
             offerWidget = false
         }
-        if ((page == Page.ACCESS || page == Page.HOME) && !ready && !live) {
-            pendingStart = false
-            controlsWait.deadline = 0L
-            return show(Page.PROVIDER)
-        }
         if (page == Page.ACCESS && (accessStep != AccessStep.INTRO || pendingStart) && controlsEnabled) return finishSetup()
         when (val view = current) {
             is SetupView -> if (page == Page.SIGN_IN) {
                 view.show("আমি Gemini দিয়ে চলি",
                     "ব্যবহারের সময় আপনার মাইক্রোফোন ও স্ক্রিনের তথ্য Gemini-তে যাবে। " +
-                        "শুরু করতে অ্যাপের ভেতরে আপনার Gemini API key বসাতে হবে — বাইরে কোথাও সাইন ইন করতে হবে না।",
-                    "Gemini key বসান", other = getString(R.string.use_another_ai))
+                        "AI key সার্ভারে থাকে, অ্যাপে বসাতে হবে না। লগইন করলেই সরাসরি চলবে।",
+                    "সরাসরি শুরু করুন", other = getString(R.string.use_another_ai))
             } else {
                 val title = "I can use any app you ask me to"
                 val controls = getString(R.string.controls_name)
@@ -492,9 +484,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun chooseProvider() {
-        if (signing || live || pendingStart) return
-        awaitingLogin = false
-        show(Page.PROVIDER)
+        // Key screen nai: AI key server-e thake, app direct chole.
+        Toast.makeText(this, "AI key server-e thake, app-e bosate hobe na।", Toast.LENGTH_LONG).show()
+        if (page != Page.HOME) show(Page.HOME)
     }
 
     private val providerActions = object : ProviderView.Actions {
@@ -706,7 +698,7 @@ class MainActivity : ComponentActivity() {
             }
             setup.edit().remove("finished").apply()
             message = ""
-            show(Page.PROVIDER)
+            show(Page.HOME)
             true
         }
         options.menu.add("💬 চ্যাট").setOnMenuItemClickListener {
@@ -758,7 +750,6 @@ class MainActivity : ComponentActivity() {
     private fun beginShare(task: String) {
         offerWidget = false
         message = ""
-        if (!ready) return show(Page.PROVIDER)
         pendingTask = task
         pendingStart = true
         controlsWait.begin(SystemClock.uptimeMillis())
