@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
 /**
  * Sound feedback.
  *
- * Choto sound (tap/listen/success/error, stop ele setao) assets/sound/*.wav
+ * Choto sound (tap/listen/success/error/stop) assets/sound/ wav files
  * theke [SoundPool]-e preload hoye full volume-e (1.0) baje — chap dilei
  * deri chara shona jay, ekadhik sound ekshatheo bajte pare.
  *
@@ -71,8 +71,7 @@ class SoundFx(context: Context) {
             // status != 0 hole loadedIds-e uthbe na — play() tokhon
             // ToneGenerator fallback bajabe.
         }
-        // Ready 4ta + stop.wav (ele setao; na thakle load-i hobe na,
-        // stop() tone fallback-ei thakbe).
+        // Ready 5ta WAV preload (stop.wav shoho pack ekhon purno).
         listOf("tap.wav", "listen.wav", "success.wav", "error.wav", "stop.wav")
             .forEach { preload(it) }
     }
@@ -183,7 +182,7 @@ class SoundFx(context: Context) {
         playTone(ToneGenerator.TONE_PROP_NACK, 260)
     }
 
-    /** STOP chaple kora tone (stop.wav asset ele seta-i bajbe). */
+    /** STOP chaple kora stop.wav, na bajle tone fallback. */
     fun stop() = play("stop.wav") {
         playTone(ToneGenerator.TONE_DTMF_0, 200)
     }
@@ -198,6 +197,12 @@ class SoundFx(context: Context) {
         if (!enabled || released) return
         if (introPlayer == null) {
             introPlayer = loopPlayer("intro_music.wav", 1.0f)
+        }
+        // Ambient pani loop music-er niche halka (0.25) baje — age
+        // ambientPlayer kokhonoi start hoto na, asset-ta mrito chilo.
+        // introMusicStop()/enabled=false duitai thamay.
+        if (ambientPlayer == null) {
+            ambientPlayer = loopPlayer("ambient_pani_loop.wav", AMBIENT_VOLUME)
         }
     }
 
@@ -258,5 +263,6 @@ class SoundFx(context: Context) {
         const val KEY_ENABLED = "sound_enabled"
         const val TONE_VOLUME = 100
         const val MAX_STREAMS = 6
+        const val AMBIENT_VOLUME = 0.25f
     }
 }
