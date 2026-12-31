@@ -35,10 +35,20 @@ internal class AgentPeer(
     private val speech = AgentVoice(owner.applicationContext, plan.main.speak)
     private val recording = MutableStateFlow(false)
     private val phone = Phone()
+    // Phase 4 routines: taught once, replayed on-device with no AI/API call.
+    private val routineStore = RoutineStore(owner.applicationContext)
+    @Volatile private var teaching = false
+    @Volatile private var teachName: String? = null
+    private val teachSteps = mutableListOf<RoutineStep>()
+    @Volatile private var pendingRoutine: Routine? = null
+    @Volatile private var pendingIndex = 0
+    @Volatile private var pendingSafetyApproved = false
+    @Volatile private var pendingSafetySignature: String? = null
+    @Volatile private var replaying = false
     private val loop = AgentLoop(phone, onFailure = { reason ->
         val pkg = lastLook?.app.orEmpty()
         settings.saveLesson(pkg, reason)
-    }) { messages ->
+    }, onAction = { action, look -> recordAction(action, look) }) { messages ->
         // The call blocks. close() cancels it, so ending a session never waits for a reply.
         withContext(Dispatchers.IO) {
             val extra = settings.contextFor(lastLook?.app.orEmpty())
@@ -85,8 +95,342 @@ internal class AgentPeer(
         if (result != null) {
             Log.i("Joyride", "Local command in ${SystemClock.uptimeMillis() - started}ms")
             phone.caption(result)
+            if (teaching && !replaying) addTeachStep(RoutineStep.Local(words), dedupe = true)
         }
         return result
+    }
+
+    // ---- Phase 4: routines (teach once, replay without AI/API) ----
+
+    private fun addTeachStep(step: RoutineStep, dedupe: Boolean = false) {
+        synchronized(teachSteps) {
+            if (teachSteps.size >= 60) return
+            if (dedupe && teachSteps.lastOrNull()?.let { stepKey(it) == stepKey(step) } == true) return
+            teachSteps.add(step)
+        }
+    }
+
+    private fun stepKey(step: RoutineStep): String = when (step) {
+        is RoutineStep.Local -> "local:" + step.phrase.trim().lowercase()
+        is RoutineStep.Tap -> "tap:${step.app}:${step.label.lowercase()}:${step.long}"
+        is RoutineStep.Type -> "type:${step.app}:${step.label.lowercase()}:${step.text}:${step.clear}"
+        is RoutineStep.Scroll -> "scroll:${step.app}:${step.direction}"
+        is RoutineStep.Global -> "global:${step.name}"
+        is RoutineStep.OpenApp -> "open:" + step.name.lowercase()
+        is RoutineStep.Wait -> "wait:${step.seconds}"
+        is RoutineStep.Key -> "key:${step.key}"
+    }
+
+    /** Records one successful AI-loop action while teaching. Blind/password/submit actions are never recorded. */
+    private fun recordAction(action: AgentAction, look: Look) {
+        if (!teaching || replaying) return
+        val step: RoutineStep = when (action) {
+            is AgentAction.Tap -> {
+                val id = action.at.element ?: return // Bare coordinate: no label to find again on replay.
+                val item = SafetyGate.items(look.listing).firstOrNull { it.id == id } ?: return
+                if (item.label.isBlank() || item.role == "password field") return
+                RoutineStep.Tap(item.label, look.app, action.long)
+            }
+            is AgentAction.Type -> {
+                if (action.submit) return // Enter can send; never replay a send blindly.
+                val item = action.at?.element?.let { id ->
+                    SafetyGate.items(look.listing).firstOrNull { it.id == id }
+                }
+                if (item?.role == "password field") return
+                RoutineStep.Type(action.text, item?.label.orEmpty(), look.app, action.clear)
+            }
+            is AgentAction.Scroll -> RoutineStep.Scroll(action.direction, look.app)
+            is AgentAction.Global -> RoutineStep.Global(action.name)
+            is AgentAction.OpenApp -> RoutineStep.OpenApp(action.name)
+            is AgentAction.Wait -> RoutineStep.Wait(action.seconds)
+            is AgentAction.Key -> {
+                if (action.key == "enter") return // Enter can send/submit.
+                RoutineStep.Key(action.key)
+            }
+            is AgentAction.Swipe, is AgentAction.MultiTouch, is AgentAction.Say,
+            is AgentAction.Ask, is AgentAction.Done -> return
+        }
+        addTeachStep(step)
+    }
+
+    private fun clearPending() {
+        pendingRoutine = null
+        pendingIndex = 0
+        pendingSafetyApproved = false
+        pendingSafetySignature = null
+    }
+
+    private fun clearTeach() {
+        teaching = false
+        teachName = null
+        synchronized(teachSteps) { teachSteps.clear() }
+    }
+
+    /**
+     * Routine commands and paused-replay answers, before local/AI handling.
+     * Null = not a routine command, fall through. A pending AI-loop safety
+     * question always wins, so its yes/no is never hijacked here.
+     */
+    private suspend fun tryRoutine(words: String): String? {
+        if (loop.hasPendingSafety()) return null
+        pendingRoutine?.let { routine ->
+            val low = words.trim().lowercase().trim('.', '!', ' ')
+            val resume = SafetyGate.isYes(words) || low in setOf(
+                "chalao", "continue", "abar", "abar chalao", "resume",
+                "চালাও", "আবার", "আবার চালাও", "চালিয়ে যাও",
+            ) || low.startsWith("chalao ") || low.startsWith("continue ") || low.startsWith("abar ")
+            if (resume) {
+                val index = pendingIndex
+                // The one-time safety signature is only spent on a safety pause;
+                // a screen-mismatch retry starts unapproved and re-checks.
+                val approved = if (pendingSafetyApproved) pendingSafetySignature else null
+                clearPending()
+                return replayRoutine(routine, index, approved)
+            }
+            if (SafetyGate.isNo(words) || low in setOf("থামাও", "বন্ধ", "বন্ধ করো", "থাক", "বাদ দাও")) {
+                clearPending()
+                return "ঠিক আছে, রুটিনটা এখানেই থামিয়ে দিলাম।"
+            }
+            // Anything else is a new instruction; the paused routine stays for a later yes.
+        }
+        val command = RoutineCommands.parse(words) ?: return null
+        return when (command) {
+            is RoutineCommand.StartTeach -> {
+                val wasTeaching = teaching
+                clearTeach()
+                teaching = true
+                teachName = command.name?.trim()?.ifBlank { null }
+                val named = teachName?.let { "‘$it’ " }.orEmpty()
+                (if (wasTeaching) "আগের শেখাটা বাদ দিয়ে নতুন করে শুরু করলাম। " else "") +
+                    "ঠিক আছে, ${named}রুটিন শেখা শুরু করলাম। এখন একটা একটা করে কাজ বলুন, " +
+                    "আমি করে করে মনে রাখব। সব শেষ হলে বলুন ‘রুটিন সেভ করো’" +
+                    if (teachName == null) ", সঙ্গে রুটিনের নামটাও বলবেন।" else "।"
+            }
+            is RoutineCommand.SaveTeach -> {
+                if (!teaching) {
+                    "আগে রুটিন শেখাতে হবে। ‘রুটিন শেখাও’ বলে কাজগুলো একটা একটা করে বলুন, তারপর সেভ বলুন।"
+                } else {
+                    val steps = synchronized(teachSteps) { teachSteps.toList() }
+                    val name = command.name?.trim()?.ifBlank { null } ?: teachName
+                    when {
+                        steps.isEmpty() ->
+                            "এখনো কোনো কাজ শেখা হয়নি, তাই সেভ করলাম না। আগে কাজ বলুন, তারপর সেভ বলুন।"
+                        name == null ->
+                            "রুটিনের নামটা বলুন। যেমন: ‘রুটিন সেভ করো সকালের কাজ’।"
+                        else -> {
+                            val key = RoutineCommands.normalizeName(name).ifBlank { name }
+                            if (routineStore.save(Routine(key, steps, System.currentTimeMillis()))) {
+                                clearTeach()
+                                "সেভ হয়ে গেছে। ‘$name’ রুটিনে ${steps.size}টা ধাপ আছে। " +
+                                    "এখন ‘$name’ রুটিন চালাতে বললেই আমি নিজে করে দেব, এতে কোনো API খরচ হবে না।"
+                            } else "রুটিনটা সেভ করতে পারলাম না। আবার চেষ্টা করুন।"
+                        }
+                    }
+                }
+            }
+            RoutineCommand.CancelTeach -> {
+                if (teaching) {
+                    clearTeach()
+                    "ঠিক আছে, রুটিন শেখা বাতিল করলাম।"
+                } else "এখন কোনো রুটিন শেখা চলছে না।"
+            }
+            RoutineCommand.List -> {
+                val all = routineStore.all()
+                if (all.isEmpty()) {
+                    "এখনো কোনো রুটিন সেভ করা নেই। ‘রুটিন শেখাও’ বলে নতুন রুটিন শেখাতে পারেন।"
+                } else {
+                    "আপনার রুটিনগুলো: " +
+                        all.joinToString("; ") { "‘${it.name}’ (${it.steps.size} ধাপ)" } + "।"
+                }
+            }
+            is RoutineCommand.Delete -> {
+                val key = RoutineCommands.normalizeName(command.name).ifBlank { command.name }
+                if (routineStore.delete(key)) {
+                    if (pendingRoutine?.name == key) clearPending()
+                    "‘${command.name}’ রুটিন মুছে ফেললাম।"
+                } else "‘${command.name}’ নামে কোনো রুটিন পেলাম না। রুটিনের তালিকা দেখতে বলুন।"
+            }
+            is RoutineCommand.Run -> {
+                val key = RoutineCommands.normalizeName(command.name).ifBlank { command.name }
+                val routine = routineStore.get(key)
+                if (routine == null) {
+                    "‘${command.name}’ নামে কোনো রুটিন পেলাম না। কোন রুটিন আছে জানতে ‘রুটিনের তালিকা’ বলুন।"
+                } else replayRoutine(routine, 0, null)
+            }
+        }
+    }
+
+    private sealed class StepOutcome {
+        object Ok : StepOutcome()
+        /** Paused at this step; [safetySignature] set only for a safety confirmation. */
+        class Pause(val reply: String, val safetySignature: String? = null) : StepOutcome()
+        class Stop(val reply: String) : StepOutcome()
+    }
+
+    private fun pauseReply(what: String) =
+        "$what স্ক্রিন ঠিক করে ‘হ্যাঁ’ বা ‘চালাও’ বললে এখান থেকেই আবার শুরু করব। ‘না’ বললে থামিয়ে দেব।"
+
+    private fun safetyReply(verdict: SafetyGate.Verdict) =
+        "সাবধান, পরের ধাপটা গুরুত্বপূর্ণ: ${verdict.reason}। এতে পাঠানো, পেমেন্ট বা মোছার মতো কাজ হতে পারে। " +
+            "নিশ্চিত হলে ‘হ্যাঁ’ বলুন, না হলে ‘না’ বলুন।"
+
+    /** Replays a routine step by step on-device. No model, no API call. */
+    private suspend fun replayRoutine(routine: Routine, startIndex: Int, approvedSafety: String?): String {
+        clearPending()
+        replaying = true
+        try {
+            var approved = approvedSafety
+            var index = startIndex
+            while (index < routine.steps.size) {
+                phone.caption("Routine ${routine.name}: step ${index + 1}/${routine.steps.size}")
+                val outcome = executeRoutineStep(routine.steps[index], approved)
+                approved = null // One-time approval is spent on the resumed step only.
+                when (outcome) {
+                    StepOutcome.Ok -> index++
+                    is StepOutcome.Pause -> {
+                        pendingRoutine = routine
+                        pendingIndex = index
+                        pendingSafetyApproved = outcome.safetySignature != null
+                        pendingSafetySignature = outcome.safetySignature
+                        return outcome.reply
+                    }
+                    is StepOutcome.Stop -> {
+                        clearPending()
+                        return outcome.reply
+                    }
+                }
+            }
+            clearPending()
+            return "হয়ে গেছে। ‘${routine.name}’ রুটিনের ${routine.steps.size}টা ধাপই শেষ করলাম। এতে কোনো API খরচ হয়নি।"
+        } finally {
+            replaying = false
+        }
+    }
+
+    private suspend fun executeRoutineStep(step: RoutineStep, approved: String?): StepOutcome = when (step) {
+        is RoutineStep.Local -> {
+            val command = LocalCommands.parse(step.phrase)
+            val result = command?.let { LocalExecutor.run(owner, ax, it) { name -> phone.openApp(name) } }
+            if (result == null) {
+                StepOutcome.Pause(pauseReply("‘${step.phrase}’ কাজটা এখন মিলল না।"))
+            } else {
+                phone.caption(result)
+                StepOutcome.Ok
+            }
+        }
+        is RoutineStep.OpenApp -> {
+            val problem = phone.openApp(step.name)
+            if (problem != null) StepOutcome.Pause(pauseReply("‘${step.name}’ অ্যাপটা খুলতে পারলাম না।"))
+            else {
+                delay(900)
+                StepOutcome.Ok
+            }
+        }
+        is RoutineStep.Wait -> {
+            delay(step.seconds.coerceIn(0, 30) * 1000L)
+            StepOutcome.Ok
+        }
+        is RoutineStep.Global -> {
+            val look = phone.look()
+            when {
+                look == null -> StepOutcome.Pause(pauseReply("এই স্ক্রিনটা এখন আমি ব্যবহার করতে পারছি না।"))
+                phone.act(AgentAction.Global(step.name), look) != null ->
+                    StepOutcome.Pause(pauseReply("ওই বাটনটা কাজ করল না।"))
+                else -> StepOutcome.Ok
+            }
+        }
+        is RoutineStep.Scroll -> {
+            val look = phone.look()
+            when {
+                look == null -> StepOutcome.Pause(pauseReply("এই স্ক্রিনটা এখন আমি ব্যবহার করতে পারছি না।"))
+                step.app.isNotBlank() && look.app != step.app ->
+                    StepOutcome.Pause(pauseReply("এখন অন্য অ্যাপ খোলা আছে, তাই স্ক্রল করলাম না।"))
+                phone.act(AgentAction.Scroll(step.direction, null), look) != null ->
+                    StepOutcome.Pause(pauseReply("স্ক্রলটা হলো না।"))
+                else -> StepOutcome.Ok
+            }
+        }
+        is RoutineStep.Key -> {
+            val look = phone.look()
+            if (look == null) {
+                StepOutcome.Pause(pauseReply("এই স্ক্রিনটা এখন আমি ব্যবহার করতে পারছি না।"))
+            } else {
+                val action = AgentAction.Key(step.key)
+                val verdict = SafetyGate.check(action, look.listing, approved)
+                when (verdict.kind) {
+                    SafetyGate.Verdict.Kind.BLOCK -> StepOutcome.Stop(
+                        "পাসওয়ার্ডের জায়গায় আমি কাজ করব না, তাই রুটিন থামালাম। ওই অংশটা নিজে করে আবার রুটিন চালান।"
+                    )
+                    SafetyGate.Verdict.Kind.CONFIRM ->
+                        StepOutcome.Pause(safetyReply(verdict), verdict.signature)
+                    SafetyGate.Verdict.Kind.ALLOW ->
+                        if (phone.act(action, look) != null) {
+                            StepOutcome.Pause(pauseReply("কি-টা কাজ করল না।"))
+                        } else StepOutcome.Ok
+                }
+            }
+        }
+        is RoutineStep.Tap -> {
+            val look = phone.look()
+            when {
+                look == null -> StepOutcome.Pause(pauseReply("এই স্ক্রিনটা এখন আমি ব্যবহার করতে পারছি না।"))
+                step.app.isNotBlank() && look.app != step.app ->
+                    StepOutcome.Pause(pauseReply("এখন অন্য অ্যাপ খোলা আছে, তাই চাপ দিলাম না।"))
+                else -> {
+                    val item = RoutineMatcher.findItem(look.listing, step.label)
+                    if (item == null) {
+                        // Never blind-tap a remembered position; the button must be seen again.
+                        StepOutcome.Pause(pauseReply("স্ক্রিনে ‘${step.label}’ বাটনটা পেলাম না।"))
+                    } else {
+                        val action = AgentAction.Tap(Spot(item.id, item.x, item.y), step.long)
+                        val verdict = SafetyGate.check(action, look.listing, approved)
+                        when (verdict.kind) {
+                            SafetyGate.Verdict.Kind.BLOCK -> StepOutcome.Stop(
+                                "পাসওয়ার্ডের জায়গায় আমি চাপ দেব না, তাই রুটিন থামালাম। ওই অংশটা নিজে করে আবার রুটিন চালান।"
+                            )
+                            SafetyGate.Verdict.Kind.CONFIRM ->
+                                StepOutcome.Pause(safetyReply(verdict), verdict.signature)
+                            SafetyGate.Verdict.Kind.ALLOW ->
+                                if (phone.act(action, look) != null) {
+                                    StepOutcome.Pause(pauseReply("‘${step.label}’ বাটনে চাপটা হলো না।"))
+                                } else StepOutcome.Ok
+                        }
+                    }
+                }
+            }
+        }
+        is RoutineStep.Type -> {
+            val look = phone.look()
+            when {
+                look == null -> StepOutcome.Pause(pauseReply("এই স্ক্রিনটা এখন আমি ব্যবহার করতে পারছি না।"))
+                step.app.isNotBlank() && look.app != step.app ->
+                    StepOutcome.Pause(pauseReply("এখন অন্য অ্যাপ খোলা আছে, তাই লিখলাম না।"))
+                else -> {
+                    val item = if (step.label.isBlank()) null
+                        else RoutineMatcher.findItem(look.listing, step.label)
+                    if (step.label.isNotBlank() && item == null) {
+                        StepOutcome.Pause(pauseReply("স্ক্রিনে ‘${step.label}’ লেখার জায়গাটা পেলাম না।"))
+                    } else {
+                        // submit stays false: a routine never sends on its own.
+                        val action = AgentAction.Type(
+                            step.text, item?.let { Spot(it.id, it.x, it.y) }, step.clear, false,
+                        )
+                        val verdict = SafetyGate.check(action, look.listing, approved)
+                        when (verdict.kind) {
+                            SafetyGate.Verdict.Kind.BLOCK -> StepOutcome.Stop(
+                                "পাসওয়ার্ডের জায়গায় আমি লিখব না, তাই রুটিন থামালাম। ওই অংশটা নিজে করে আবার রুটিন চালান।"
+                            )
+                            SafetyGate.Verdict.Kind.CONFIRM ->
+                                StepOutcome.Pause(safetyReply(verdict), verdict.signature)
+                            SafetyGate.Verdict.Kind.ALLOW ->
+                                if (phone.act(action, look) != null) {
+                                    StepOutcome.Pause(pauseReply("লেখাটা বসাতে পারলাম না।"))
+                                } else StepOutcome.Ok
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private suspend fun speak(text: String) {
@@ -95,6 +439,12 @@ internal class AgentPeer(
     }
 
     private suspend fun once() {
+        tryRoutine(task)?.let { text ->
+            phone.caption(text)
+            speak(text)
+            finish(text, pill = true)
+            return
+        }
         tryLocal(task)?.let { text ->
             speak(text)
             finish(text, pill = true)
@@ -122,8 +472,13 @@ internal class AgentPeer(
             if (said.lowercase().trim('.', '!', ' ') in stopWords) return finish(null)
             phone.caption("“$said”")
             main { if (!closed) MainActivity.update(owner.getString(R.string.working)) }
-            val local = tryLocal(said)
-            val outcome = if (local != null) Outcome.Done(local, true) else loop.run(said)
+            val routine = tryRoutine(said)
+            val local = if (routine == null) tryLocal(said) else null
+            val outcome = when {
+                routine != null -> Outcome.Done(routine, true)
+                local != null -> Outcome.Done(local, true)
+                else -> loop.run(said)
+            }
             phone.caption(outcome.text)
             main {
                 speak(outcome.text)

@@ -32,6 +32,13 @@ internal class AgentLoop(
     private val blockedMs: Long = 60_000L,
     /** Called when a repeated step or bad reply reveals a lesson worth remembering. */
     private val onFailure: suspend (String) -> Unit = {},
+    /**
+     * Phase 4 routine recording: called after an action actually succeeded
+     * (safety gate passed and the phone accepted it, or a wait finished), so
+     * the step can be replayed later without the model. Never called for
+     * Done/Ask/Say, a safety BLOCK/CONFIRM, or a failed action.
+     */
+    private val onAction: suspend (AgentAction, Look) -> Unit = {},
     /** The model can change between steps. Whoever answers picks the matching instructions. */
     private val ask: suspend (List<Message>) -> Reply,
 ) {
@@ -108,6 +115,8 @@ internal class AgentLoop(
                 }
                 is AgentAction.Wait -> {
                     delay(action.seconds * 1000L)
+                    // Record the wait too, so a replay keeps the same pacing.
+                    runCatching { onAction(action, look) }
                     report = "Waited ${action.seconds} s."
                 }
                 else -> {
@@ -128,6 +137,9 @@ internal class AgentLoop(
                     if (approvedSafety != null) approvedSafety = null // one-time approval spent
                     if (next.note.isNotEmpty()) phone.caption(next.note.take(140))
                     val problem = phone.act(action, look)
+                    // Only a safety-passed, successfully sent action is recorded;
+                    // a recording failure must never break the loop.
+                    if (problem == null) runCatching { onAction(action, look) }
                     report = if (problem == null) "The action was sent. Check the new screen to see whether it worked."
                         else "The action failed: $problem"
                 }
