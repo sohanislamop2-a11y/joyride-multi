@@ -12,13 +12,13 @@ android {
     packaging.jniLibs.excludes += listOf("**/x86_64/liblitert*.so", "**/x86_64/libLiteRt*.so")
     defaultConfig {
         // A separate ID installs next to the original app, which has a different signature.
-        applicationId = "inc.fun.joyride.multi"
+        applicationId = "inc.fun.joyride.bangla"
         minSdk = 26
         targetSdk = 37
-        versionCode = 37
-        versionName = "0.3.7"
+        versionCode = 38
+        versionName = "0.3.8"
         // x86_64 covers emulators and Chromebooks.
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     sourceSets.named("main") {
