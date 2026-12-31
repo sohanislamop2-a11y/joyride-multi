@@ -107,6 +107,12 @@ class MainActivity : ComponentActivity() {
     private var popup: PopupMenu? = null
     private var dialog: AlertDialog? = null
 
+    /** Interface tap sound on every touch in the app. First interface (mach) unchanged. */
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (event.action == MotionEvent.ACTION_DOWN) SoundFx.tap(this)
+        return super.dispatchTouchEvent(event)
+    }
+
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         container = ScrollView(this).apply {

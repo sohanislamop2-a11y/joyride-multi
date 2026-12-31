@@ -3,13 +3,22 @@
 package inc.`fun`.joyride.art
 
 import android.content.Context
-import android.media.AudioManager
-import android.media.ToneGenerator
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import kotlin.math.PI
+import kotlin.math.sin
 
-/** Small interface sounds. One generator lives for the whole app; it is never released. */
+/**
+ * Interface sounds Boss can actually hear.
+ *
+ * The old ToneGenerator beeps were 50 ms at volume 55 and were skipped
+ * whenever the ringer was not NORMAL, so on the phone they were inaudible.
+ * These are plain generated sine tones (no audio files, no licence issue),
+ * longer and near full amplitude, on the sonification stream. The Settings
+ * toggle still turns them off.
+ */
 object SoundFx {
-    private var generator: ToneGenerator? = null
-
     fun enabled(context: Context): Boolean =
         context.getSharedPreferences("setup", Context.MODE_PRIVATE)
             .getBoolean("sound_fx", true)
@@ -21,24 +30,47 @@ object SoundFx {
             .apply()
     }
 
-    fun tap(context: Context) = play(context, ToneGenerator.TONE_PROP_BEEP, 50)
+    fun tap(context: Context) = play(context, 880.0, 120)
+    fun success(context: Context) = play(context, 1318.0, 240)
+    fun error(context: Context) = play(context, 220.0, 280)
+    fun listen(context: Context) = play(context, 988.0, 200)
 
-    fun success(context: Context) = play(context, ToneGenerator.TONE_PROP_ACK, 180)
-
-    fun error(context: Context) = play(context, ToneGenerator.TONE_PROP_NACK, 200)
-
-    fun listen(context: Context) = play(context, ToneGenerator.TONE_PROP_PROMPT, 150)
-
-    private fun play(context: Context, tone: Int, durationMs: Int) {
+    private fun play(context: Context, freqHz: Double, durationMs: Int) {
         try {
             if (!enabled(context)) return
-            val audio = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-            if (audio.ringerMode != AudioManager.RINGER_MODE_NORMAL) return
-            synchronized(this) {
-                val gen = generator
-                    ?: ToneGenerator(AudioManager.STREAM_MUSIC, 55).also { generator = it }
-                gen.startTone(tone, durationMs)
+            val sampleRate = 44100
+            val frames = sampleRate * durationMs / 1000
+            val pcm = ShortArray(frames)
+            for (i in 0 until frames) {
+                // Short fade in/out so the tone does not click.
+                val envelope = minOf(1.0, minOf(i, frames - i) / (sampleRate * 0.01))
+                pcm[i] = (sin(2 * PI * freqHz * i / sampleRate) * 0.9 * envelope * Short.MAX_VALUE)
+                    .toInt().toShort()
             }
+            val track = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setSampleRate(sampleRate)
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(pcm.size * 2)
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .build()
+            track.write(pcm, 0, pcm.size)
+            track.setNotificationMarkerPosition(frames)
+            track.setPlaybackPositionUpdateListener(object : AudioTrack.OnPlaybackPositionUpdateListener {
+                override fun onMarkerReached(t: AudioTrack?) { t?.release() }
+                override fun onPeriodicNotification(t: AudioTrack?) {}
+            })
+            track.play()
         } catch (_: Exception) {
             // Interface sound is optional; never let it break a tap.
         }
