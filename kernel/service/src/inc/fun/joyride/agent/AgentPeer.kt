@@ -76,7 +76,25 @@ internal class AgentPeer(
         }
     }
 
+    /** Fast path: local commands run on-device in <1s, no AI call. Null = use the AI loop. */
+    private suspend fun tryLocal(words: String): String? {
+        if (loop.hasPendingSafety()) return null
+        val command = LocalCommands.parse(words) ?: return null
+        val started = SystemClock.uptimeMillis()
+        val result = LocalExecutor.run(owner, ax, command) { name -> phone.openApp(name) }
+        if (result != null) {
+            Log.i("Joyride", "Local command in ${SystemClock.uptimeMillis() - started}ms")
+            phone.caption(result)
+        }
+        return result
+    }
+
     private suspend fun once() {
+        tryLocal(task)?.let { text ->
+            main { speech.say(text) }
+            finish(text, pill = true)
+            return
+        }
         val outcome = loop.run(task)
         val text = if (outcome is Outcome.Question) owner.getString(R.string.typed_question, outcome.text) else outcome.text
         phone.caption(text)
@@ -99,7 +117,8 @@ internal class AgentPeer(
             if (said.lowercase().trim('.', '!', ' ') in stopWords) return finish(null)
             phone.caption("“$said”")
             main { if (!closed) MainActivity.update(owner.getString(R.string.working)) }
-            val outcome = loop.run(said)
+            val local = tryLocal(said)
+            val outcome = if (local != null) Outcome.Done(local, true) else loop.run(said)
             phone.caption(outcome.text)
             main {
                 speech.say(outcome.text)
@@ -189,17 +208,19 @@ internal class AgentPeer(
                 if (before == null) {
                     // No window has focus for a moment while one app replaces another.
                     if (closed || SystemClock.uptimeMillis() - started > 2_500) return null
-                    delay(250)
+                    delay(120)
                     continue
                 }
                 val picture = size
-                val sees = router.vision
-                val shot = if (sees) capture() else null
+                // Text-first (fast + low data): read the screen text, and only
+                // take a screenshot when the listing is too poor to act on.
                 val screen = main { owner.bounds }
                 val text = withContext(Dispatchers.IO) {
                     val window = ax.windows.firstOrNull { it.id == before.window }
                     ScreenText.read(window?.root, screen, picture.first, picture.second)
                 }
+                val sees = router.vision && text.nodes.size < 4
+                val shot = if (sees) capture() else null
                 val seen = main {
                     val after = if (closed) null else owner.scene()
                     val same = after != null && after.window == before.window && after.app == before.app && picture == size &&
@@ -222,7 +243,7 @@ internal class AgentPeer(
         private suspend fun capture(): ScreenGrabber.Shot? {
             main { owner.hideCaption(true) }
             try {
-                delay(90) // Let one clean frame through.
+                delay(40) // Let one clean frame through.
                 return withContext(Dispatchers.IO) { grabber?.shot() }
             } finally {
                 withContext(NonCancellable + Dispatchers.Main) { owner.hideCaption(false) }
@@ -246,7 +267,7 @@ internal class AgentPeer(
                     keyboard = false)) null else "The multi-cursor request was rejected."
                 else -> null
             }
-            delay(if (action is AgentAction.OpenApp) 1600L else 800L)
+            delay(if (action is AgentAction.OpenApp) 900L else 350L)
             return problem
         }
 
@@ -342,12 +363,12 @@ internal class AgentPeer(
             if (!closed && ax.performGlobalAction(id)) null else "Android refused that button."
         }
 
+        /** Local-command fast path reuses the same cached app opening. */
+        suspend fun openApp(name: String): String? = open(name)
+
         private suspend fun open(name: String): String? = withContext(Dispatchers.IO) {
             val packages = owner.packageManager
-            val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            val apps = packages.queryIntentActivities(launcher, 0)
-                .map { it.loadLabel(packages).toString() to it.activityInfo.packageName }
-                .filter { it.second != owner.packageName }.distinctBy { it.second }
+            val apps = appCache(packages).filter { it.second != owner.packageName }
             val match = AppNames.pick(name, apps)
                 ?: return@withContext "No app is called \"$name\". Installed apps: " +
                     apps.map { it.first }.sorted().take(80).joinToString()
@@ -366,6 +387,22 @@ internal class AgentPeer(
         const val MAX_SILENCE = 12
         const val MOVED = "The screen changed before the touch. Look at the new screen."
         val stopWords = setOf("stop", "stop joyride", "end session", "goodbye", "good bye", "bye", "exit")
+
+        // Cache: launcher app list is slow to query; reuse for 5 minutes.
+        @Volatile private var cachedApps: List<Pair<String, String>> = emptyList()
+        @Volatile private var cachedAt = 0L
+
+        fun appCache(packages: android.content.pm.PackageManager): List<Pair<String, String>> {
+            val now = SystemClock.uptimeMillis()
+            if (cachedApps.isNotEmpty() && now - cachedAt < 300_000) return cachedApps
+            val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val apps = packages.queryIntentActivities(launcher, 0)
+                .map { it.loadLabel(packages).toString() to it.activityInfo.packageName }
+                .distinctBy { it.second }
+            cachedApps = apps
+            cachedAt = now
+            return apps
+        }
     }
 }
 

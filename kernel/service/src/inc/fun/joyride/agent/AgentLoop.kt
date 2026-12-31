@@ -49,6 +49,9 @@ internal class AgentLoop(
     private var pendingSafety: String? = null
     private var approvedSafety: String? = null
 
+    /** True while a safety confirmation is waiting; local commands must not hijack the answer. */
+    fun hasPendingSafety(): Boolean = pendingSafety != null
+
     suspend fun run(words: String): Outcome {
         val task = open ?: words
         var report = if (open == null) "New task from the user: $words"
