@@ -23,13 +23,13 @@ internal class LoginView(context: Context, private val actions: Actions) : Linea
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS or
             InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         imeOptions = EditorInfo.IME_ACTION_NEXT
-        autofillHints = arrayOf(AUTOFILL_HINT_EMAIL_ADDRESS)
+        setAutofillHints(AUTOFILL_HINT_EMAIL_ADDRESS)
     }
     private val pinField = field("PIN (৪–৮ ডিজিট)").apply {
         inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
         filters = arrayOf(InputFilter.LengthFilter(8))
         imeOptions = EditorInfo.IME_ACTION_DONE
-        autofillHints = arrayOf(AUTOFILL_HINT_PASSWORD)
+        setAutofillHints(AUTOFILL_HINT_PASSWORD)
         setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_DONE) { submit(create = false); true } else false
         }

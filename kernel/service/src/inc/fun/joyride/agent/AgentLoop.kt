@@ -38,7 +38,7 @@ internal class AgentLoop(
      * the step can be replayed later without the model. Never called for
      * Done/Ask/Say, a safety BLOCK/CONFIRM, or a failed action.
      */
-    private val onAction: suspend (AgentAction, Look) -> Unit = {},
+    private val onAction: suspend (AgentAction, Look) -> Unit = { _, _ -> },
     /** The model can change between steps. Whoever answers picks the matching instructions. */
     private val ask: suspend (List<Message>) -> Reply,
 ) {
