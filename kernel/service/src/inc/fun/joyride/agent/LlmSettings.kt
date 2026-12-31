@@ -28,7 +28,7 @@ internal class LlmSettings(private val context: Context) : RestBook {
         set(value) = store.edit().putBoolean("auto_switch", value).apply()
 
     fun model(provider: LlmProvider) = store.getString("model." + provider.id, null) ?: provider.defaultModel
-    fun vision(provider: LlmProvider) = store.getBoolean("vision." + provider.id, false) // text-only default: fast + low data
+    fun vision(provider: LlmProvider) = store.getBoolean("vision." + provider.id, true) // capability; capture policy is text-first in AgentPeer
     fun baseUrl(provider: LlmProvider) = if (provider == LlmProvider.CUSTOM) store.getString("url", null).orEmpty() else provider.baseUrl
     fun hasKey(provider: LlmProvider) = store.contains("key." + provider.id)
 

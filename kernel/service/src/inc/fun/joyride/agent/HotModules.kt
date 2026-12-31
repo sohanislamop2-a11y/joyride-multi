@@ -28,7 +28,7 @@ internal object HotModules {
     // install, and previously installed scripts are never loaded or run.
     const val DEFAULT_URL = ""
     const val DISABLED_MESSAGE =
-        "Hot modules disabled for safety (Phase 1): bairer code download/run bondho."
+        "Install failed: hot modules disabled for safety (Phase 1): bairer code download/run bondho."
     private const val MAX_FILE = 2 * 1024 * 1024
     private const val MAX_FILES = 40
 

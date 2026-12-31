@@ -126,19 +126,19 @@ internal class JoySettings(private val context: Context) {
         }.trim()
     }
 
-    // Cache: context is rebuilt every AI step; reuse for 60s per app.
-    private var cachedContextPkg: String? = null
+    // Cache: context is rebuilt every AI step. Content-keyed, so a rules or
+    // playbook change from another screen is never served stale.
+    private var cachedContextKey: String? = null
     private var cachedContext: String = ""
-    private var cachedContextAt = 0L
 
     /** Global instructions + personality + playbook recall, prepended to the system prompt. */
     fun contextFor(pkg: String): String {
-        val now = System.currentTimeMillis()
-        if (pkg == cachedContextPkg && now - cachedContextAt < 60_000) return cachedContext
+        val key = pkg + "|" + globalRules.hashCode() + "|" + personality + "|" +
+            mem.getString("pb.$pkg", "").hashCode()
+        if (key == cachedContextKey) return cachedContext
         val built = buildContext(pkg)
-        cachedContextPkg = pkg
+        cachedContextKey = key
         cachedContext = built
-        cachedContextAt = now
         return built
     }
 

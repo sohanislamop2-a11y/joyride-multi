@@ -72,7 +72,7 @@ internal class PipBar(
             setColor(0xe6c62828.toInt())
             setStroke(3, Color.WHITE)
         }
-        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        contentDescription = "Stop AI session"
         setOnClickListener { onStop() }
     }
 

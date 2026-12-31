@@ -53,6 +53,10 @@ internal object SafetyGate {
             is AgentAction.Key ->
                 if (action.key == "enter") confirm("Press Enter (this can send or submit)", "key:enter")
                 else allow
+            // A swipe ending on a dangerous button can press it without a Tap.
+            is AgentAction.Swipe -> tapVerdict(
+                AgentAction.Tap(Spot(null, action.toX, action.toY), false), items,
+            )
             else -> allow
         }
         return if (verdict.kind == Verdict.Kind.CONFIRM && verdict.signature == approved) allow else verdict
