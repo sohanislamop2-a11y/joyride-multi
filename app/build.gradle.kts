@@ -15,8 +15,8 @@ android {
         applicationId = "inc.fun.joyride.bangla"
         minSdk = 26
         targetSdk = 37
-        versionCode = 46
-        versionName = "0.4.6"
+        versionCode = 47
+        versionName = "0.4.7"
         // x86_64 covers emulators and Chromebooks.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -77,7 +77,7 @@ val printCompileErrors = tasks.register("printCompileErrors") {
         val dirs = listOf(file("$home/.kotlin/daemon"), layout.buildDirectory.dir("kotlin").get().asFile, layout.buildDirectory.dir("reports").get().asFile, layout.buildDirectory.dir("test-results").get().asFile, layout.buildDirectory.dir("outputs").get().asFile, layout.buildDirectory.dir("intermediates").get().asFile)
         var shown = 0
         dirs.forEach { dir ->
-            if (dir.exists()) dir.walkTopDown().filter { it.isFile && it.length() < 2_000_000 }.forEach { f ->
+            if (dir.exists()) dir.walkTopDown().filter { it.isFile && it.length() < 500_000 && it.extension in setOf("txt","log","xml","html") }.forEach { f ->
                 runCatching { f.readLines() }.getOrDefault(emptyList()).forEach { line ->
                     if (shown < 60 && (line.contains("error", true) || line.contains("FAILED") || line.contains("Exception") || line.contains("<failure") || line.contains("message=") || line.startsWith("e: ") || line.contains(".kt:"))) {
                         println("::error::" + line.take(300)); shown++
@@ -90,4 +90,15 @@ val printCompileErrors = tasks.register("printCompileErrors") {
 }
 tasks.matching { (it.name.startsWith("compile") && it.name.contains("Kotlin")) || it.name.startsWith("assemble") || it.name.startsWith("minify") || it.name.startsWith("shrink") || it.name.startsWith("package") || it.name.startsWith("test") || it.name.startsWith("lint") }.configureEach {
     finalizedBy(printCompileErrors)
+}
+
+gradle.buildFinished {
+    failure?.let { first ->
+        var e: Throwable? = first
+        var depth = 0
+        while (e != null && depth < 8) {
+            println("::error::BUILDFAIL " + e.javaClass.name + ": " + (e.message ?: "").replace("\n", " | ").take(600))
+            e = e.cause; depth++
+        }
+    }
 }
