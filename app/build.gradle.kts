@@ -15,8 +15,8 @@ android {
         applicationId = "inc.fun.joyride.bangla"
         minSdk = 26
         targetSdk = 37
-        versionCode = 47
-        versionName = "0.4.7"
+        versionCode = 48
+        versionName = "0.4.8"
         // x86_64 covers emulators and Chromebooks.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -74,7 +74,7 @@ dependencies {
 val printCompileErrors = tasks.register("printCompileErrors") {
     doLast {
         val home = System.getProperty("user.home")
-        val dirs = listOf(file("$home/.kotlin/daemon"), layout.buildDirectory.dir("kotlin").get().asFile, layout.buildDirectory.dir("reports").get().asFile, layout.buildDirectory.dir("test-results").get().asFile, layout.buildDirectory.dir("outputs").get().asFile, layout.buildDirectory.dir("intermediates").get().asFile)
+        val dirs = listOf(file("$home/.kotlin/daemon"), file("$home/.gradle/daemon"), file(".gradle"), layout.buildDirectory.dir("kotlin").get().asFile, layout.buildDirectory.dir("reports").get().asFile, layout.buildDirectory.dir("test-results").get().asFile, layout.buildDirectory.dir("outputs").get().asFile, layout.buildDirectory.dir("intermediates").get().asFile)
         var shown = 0
         dirs.forEach { dir ->
             if (dir.exists()) dir.walkTopDown().filter { it.isFile && it.length() < 500_000 && it.extension in setOf("txt","log","xml","html") }.forEach { f ->
@@ -102,3 +102,16 @@ gradle.buildFinished {
         }
     }
 }
+
+// Capture Kotlin compiler messages (e: file:line) as annotations.
+val seenLog = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+val logListener = org.gradle.api.logging.StandardOutputListener { msg ->
+    msg.toString().lineSequence().forEach { line ->
+        val s = line.trim()
+        if ((s.startsWith("e: ") || s.contains(".kt:") && s.contains("error")) && seenLog.add(s.take(300))) {
+            println("::error::KOTLIN " + s.take(500))
+        }
+    }
+}
+logging.addStandardOutputListener(logListener)
+logging.addStandardErrorListener(logListener)
