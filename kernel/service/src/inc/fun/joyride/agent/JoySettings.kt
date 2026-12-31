@@ -42,7 +42,7 @@ internal class JoySettings(private val context: Context) {
 
     /** Voice is strictly optional; typed tasks are the default. */
     var voiceEnabled: Boolean
-        get() = store.getBoolean("voice_enabled", false)
+        get() = store.getBoolean("voice_enabled", true)
         set(value) = store.edit().putBoolean("voice_enabled", value).apply()
 
     /** Opt-in Learn Mode (Draw Guide / Touch Memory recording). */

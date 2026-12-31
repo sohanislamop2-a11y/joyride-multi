@@ -89,16 +89,21 @@ internal class AgentPeer(
         return result
     }
 
+    private suspend fun speak(text: String) {
+        val spoken = main { speech.say(text) }
+        if (!spoken) speech.banglaTtsMessage?.let { phone.caption("$text\n$it") }
+    }
+
     private suspend fun once() {
         tryLocal(task)?.let { text ->
-            main { speech.say(text) }
+            speak(text)
             finish(text, pill = true)
             return
         }
         val outcome = loop.run(task)
         val text = if (outcome is Outcome.Question) owner.getString(R.string.typed_question, outcome.text) else outcome.text
         phone.caption(text)
-        main { speech.say(text) }
+        speak(text)
         finish(text, pill = true)
     }
 
@@ -121,7 +126,7 @@ internal class AgentPeer(
             val outcome = if (local != null) Outcome.Done(local, true) else loop.run(said)
             phone.caption(outcome.text)
             main {
-                speech.say(outcome.text)
+                speak(outcome.text)
                 if (!closed) MainActivity.update(owner.getString(
                     if (recording.value) R.string.listening else R.string.microphone_muted))
             }

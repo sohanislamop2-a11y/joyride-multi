@@ -36,8 +36,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import java.net.UnknownHostException
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
+    // Phase 2: app screens are Bangla even when the phone language is English.
+    override fun attachBaseContext(newBase: Context) {
+        val locale = Locale("bn", "BD")
+        Locale.setDefault(locale)
+        val config = android.content.res.Configuration(newBase.resources.configuration)
+        config.setLocale(locale)
+        super.attachBaseContext(newBase.createConfigurationContext(config))
+    }
     // Only the state-checked loopback request can authenticate the user.
     private val authTab = AuthTabIntent.registerActivityResultLauncher(this) { result ->
         if (result.resultCode == AuthTabIntent.RESULT_CANCELED) cancelCallback?.invoke()
@@ -530,18 +539,18 @@ class MainActivity : ComponentActivity() {
                         true
                     }
             }
-            options.menu.add("Stop AI Session").setOnMenuItemClickListener {
+            options.menu.add("AI সেশন বন্ধ করো").setOnMenuItemClickListener {
                 session.end()
                 true
             }
             options.menu.add("Engine").setOnMenuItemClickListener { show(Page.ENGINE); true }
-            options.menu.add("Tools").setOnMenuItemClickListener { show(Page.TOOLS); true }
-            options.menu.add("Settings ⚙").setOnMenuItemClickListener { show(Page.SETTINGS); true }
+            options.menu.add("টুলস").setOnMenuItemClickListener { show(Page.TOOLS); true }
+            options.menu.add("সেটিংস ⚙").setOnMenuItemClickListener { show(Page.SETTINGS); true }
             options.setOnDismissListener { popup = null }
             popup = options
             return options.show()
         }
-        options.menu.add("Settings ⚙").setOnMenuItemClickListener {
+        options.menu.add("সেটিংস ⚙").setOnMenuItemClickListener {
             show(Page.SETTINGS)
             true
         }
@@ -580,16 +589,16 @@ class MainActivity : ComponentActivity() {
             show(Page.SIGN_IN)
             true
         }
-        options.menu.add("💬 Chat").setOnMenuItemClickListener {
+        options.menu.add("💬 চ্যাট").setOnMenuItemClickListener {
             openScreen(inc.`fun`.joyride.art.ChatActivity::class.java); true
         }
-        options.menu.add("✏️ Draw Guide").setOnMenuItemClickListener {
+        options.menu.add("✏️ ড্র গাইড").setOnMenuItemClickListener {
             openScreen(inc.`fun`.joyride.art.DrawGuideActivity::class.java); true
         }
-        options.menu.add("👁 Preview").setOnMenuItemClickListener {
+        options.menu.add("👁 প্রিভিউ").setOnMenuItemClickListener {
             openScreen(inc.`fun`.joyride.art.PreviewActivity::class.java); true
         }
-        options.menu.add("📁 Workspace").setOnMenuItemClickListener {
+        options.menu.add("📁 ওয়ার্কস্পেস").setOnMenuItemClickListener {
             openScreen(inc.`fun`.joyride.art.WorkspaceActivity::class.java); true
         }
         options.setOnDismissListener { popup = null }
@@ -639,7 +648,7 @@ class MainActivity : ComponentActivity() {
         if (pendingTask.isNotEmpty()) return share()
         if (!JoySettings(this).voiceEnabled) {
             pendingStart = false
-            message = "Type a task above to begin, or enable Voice in Settings ⚙."
+            message = "শুরু করতে উপরে কাজ লেখো, অথবা সেটিংস ⚙ থেকে বাংলা ভয়েস চালু করো।"
             return refresh()
         }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
@@ -665,7 +674,7 @@ class MainActivity : ComponentActivity() {
         if (grants.firstOrNull() == PackageManager.PERMISSION_GRANTED) share()
         else {
             pendingStart = false
-            message = "Allow microphone access to start a voice session."
+            message = "বাংলা ভয়েস সেশন শুরু করতে মাইক্রোফোনের অনুমতি দাও।"
             refresh()
         }
     }

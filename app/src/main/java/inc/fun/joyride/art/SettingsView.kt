@@ -40,7 +40,7 @@ internal class SettingsView(context: Context, private val llm: LlmSettings, priv
     private val hotSync = HotSyncBar(context)
     private val rules = EditText(context).apply {
         setText(joy.globalRules)
-        hint = "Standing instructions prepended to every task…"
+        hint = "প্রতিটি কাজের আগে যোগ হওয়া স্থায়ী নির্দেশনা…"
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
             InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         minLines = 3
@@ -73,101 +73,101 @@ internal class SettingsView(context: Context, private val llm: LlmSettings, priv
         addView(body, MATCH_PARENT, WRAP_CONTENT)
         body.addView(ImageButton(context).apply {
             setImageResource(R.drawable.back)
-            contentDescription = "Back"
+            contentDescription = "পিছনে"
             background = null
             setOnClickListener { actions.back() }
         }, LayoutParams(context.dp(48), context.dp(48)).apply { marginStart = -context.dp(18) })
-        body.addView(context.title("Settings"), MATCH_PARENT, WRAP_CONTENT)
+        body.addView(context.title("সেটিংস"), MATCH_PARENT, WRAP_CONTENT)
 
         section("GitHub Hot-Sync") {
             addView(hotSync, MATCH_PARENT, WRAP_CONTENT)
         }
         section("Engine") {
             addView(context.label(HotModules.status(context), 13), MATCH_PARENT, WRAP_CONTENT)
-            addView(context.pill("Open Engine · Status & Tests", true) { actions.openEngine() },
+            addView(context.pill("Engine খোলো · স্ট্যাটাস ও টেস্ট", true) { actions.openEngine() },
                 LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = context.dp(10) })
         }
-        section("Tools") {
+        section("টুলস") {
             val count = joy.getFact("installed_tools_count").ifBlank { "?" }
-            addView(context.label("Installed tools: $count · ${
+            addView(context.label("ইনস্টল করা টুলস: $count · ${
                 joy.getFact("installed_tools").lineSequence().count { it.startsWith("[") }
-            } ACTIVE", 13), MATCH_PARENT, WRAP_CONTENT)
-            addView(context.pill("Open Tools · Registry & Quick Tests", false) { actions.openTools() },
+            } সক্রিয়", 13), MATCH_PARENT, WRAP_CONTENT)
+            addView(context.pill("টুলস খোলো · রেজিস্ট্রি ও কুইক টেস্ট", false) { actions.openTools() },
                 LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = context.dp(10) })
         }
-        section("DOJ-Tools · Screens") {
+        section("DOJ-Tools · স্ক্রিন") {
             val screens = listOf(
-                "✏️ Draw Guide" to { actions.openDrawGuide() },
-                "👁 Preview (0 touches)" to { actions.openPreview() },
-                "💬 Chat" to { actions.openChat() },
-                "🕘 History" to { actions.openHistory() },
-                "📁 Workspace" to { actions.openWorkspace() }
+                "✏️ ড্র গাইড" to { actions.openDrawGuide() },
+                "👁 প্রিভিউ (0 touches)" to { actions.openPreview() },
+                "💬 চ্যাট" to { actions.openChat() },
+                "🕘 হিস্টরি" to { actions.openHistory() },
+                "📁 ওয়ার্কস্পেস" to { actions.openWorkspace() }
             )
             for ((label, open) in screens) {
                 addView(context.pill(label, false) { open() },
                     LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = context.dp(8) })
             }
         }
-        section("Global Rules / Instructions") {
+        section("গ্লোবাল নিয়ম / নির্দেশনা") {
             addView(rules, MATCH_PARENT, WRAP_CONTENT)
-            addView(context.pill("Save Instructions", false) {
+            addView(context.pill("নির্দেশনা সেভ করো", false) {
                 joy.globalRules = rules.text.toString()
-                Toast.makeText(context, "Instructions saved", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "নির্দেশনা সেভ হয়েছে", Toast.LENGTH_SHORT).show()
                 actions.changed()
             }, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = context.dp(10) })
         }
-        section("Personality") {
+        section("ব্যক্তিত্ব") {
             addView(personality, MATCH_PARENT, WRAP_CONTENT)
         }
-        section("Touch & Overlay") {
-            addView(toggle("Touch-Shield (block accidental taps)", joy.touchShield) {
+        section("টাচ ও ওভারলে") {
+            addView(toggle("টাচ-শিল্ড (ভুল ট্যাপ আটকাও)", joy.touchShield) {
                 joy.touchShield = it; actions.changed()
             }, MATCH_PARENT, WRAP_CONTENT)
-            addView(toggle("Canvas draw-lines & annotations", joy.overlayEnabled) {
+            addView(toggle("Canvas ড্র-লাইন ও অ্যানোটেশন", joy.overlayEnabled) {
                 joy.overlayEnabled = it; actions.changed()
             }, MATCH_PARENT, WRAP_CONTENT)
-            addView(toggle("Tap ripples, trails & animations", joy.animationsEnabled) {
+            addView(toggle("ট্যাপ রিপল, ট্রেইল ও অ্যানিমেশন", joy.animationsEnabled) {
                 joy.animationsEnabled = it; actions.changed()
             }, MATCH_PARENT, WRAP_CONTENT)
-            addView(toggle("Floating PiP text bar", joy.pipEnabled) {
+            addView(toggle("ভাসমান PiP টেক্সট বার", joy.pipEnabled) {
                 joy.pipEnabled = it
                 inc.`fun`.joyride.skydive.SkydiveWindows.instance?.refreshIdlePip()
                 actions.changed()
             }, MATCH_PARENT, WRAP_CONTENT)
-            addView(toggle("Voice input (optional)", joy.voiceEnabled) {
+            addView(toggle("বাংলা ভয়েস (ঐচ্ছিক)", joy.voiceEnabled) {
                 joy.voiceEnabled = it; actions.changed()
             }, MATCH_PARENT, WRAP_CONTENT)
-            addView(toggle("Learn Mode (record into Touch Memory)", joy.learnEnabled) {
+            addView(toggle("লার্ন মোড (Touch Memory-তে রেকর্ড করো)", joy.learnEnabled) {
                 joy.learnEnabled = it; actions.changed()
             }, MATCH_PARENT, WRAP_CONTENT)
         }
-        section("Provider Pool · Vision / Text-Only") {
+        section("প্রোভাইডার পুল · ভিশন / শুধু টেক্সট") {
             addView(providers, MATCH_PARENT, WRAP_CONTENT)
-            addView(context.pill("Choose your AI", false) { actions.chooseProvider() },
+            addView(context.pill("তোমার AI বেছে নাও", false) { actions.chooseProvider() },
                 LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = context.dp(10) })
             rebuildProviders()
         }
-        section("Workspace") {
+        section("ওয়ার্কস্পেস") {
             val playbooks = joy.listPlaybooks()
             val facts = joy.listFacts()
             val modules = HotModules.installedFiles(context)
-            val info = context.label("Playbooks: ${playbooks.size} · Facts: ${facts.size} · Hot files: ${modules.size}", 14)
+            val info = context.label("Playbooks: ${playbooks.size} · Facts: ${facts.size} · Hot ফাইল: ${modules.size}", 14)
             addView(info, MATCH_PARENT, WRAP_CONTENT)
             val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
             row.addView(context.pill("Playbooks", false) { showList("Playbooks", playbooks) { joy.getPlaybook(it) } },
                 LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = context.dp(8) })
             row.addView(context.pill("Facts", false) { showList("Facts", facts) { joy.getFact(it) } },
                 LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = context.dp(8) })
-            row.addView(context.pill("Hot Files", false) { showSimple("Hot Modules", modules) },
+            row.addView(context.pill("Hot ফাইল", false) { showSimple("Hot Modules", modules) },
                 WRAP_CONTENT, WRAP_CONTENT)
             addView(row, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = context.dp(10) })
-            addView(context.pill("Clear Local Memory", false) {
-                AlertDialog.Builder(context).setTitle("Clear all playbooks and facts?")
+            addView(context.pill("লোকাল মেমরি মুছো", false) {
+                AlertDialog.Builder(context).setTitle("সব playbooks ও facts মুছবে?")
                     .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton("Clear") { _, _ -> joy.clearWorkspace(); actions.changed() }.show()
+                    .setPositiveButton("মুছো") { _, _ -> joy.clearWorkspace(); actions.changed() }.show()
             }, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = context.dp(10) })
         }
-        section("About") {
+        section("সম্পর্কে") {
             addView(context.label("Joyride Multi v0.3.3 · Hot ${HotModules.manifest(context)?.optString("version", "?") ?: "none"}", 13),
                 MATCH_PARENT, WRAP_CONTENT)
             addView(context.label("DOJ-Engine (offline) · DOJ-Agent (INTERPRETER/FINDER/LEARNER) · " +
@@ -179,7 +179,7 @@ internal class SettingsView(context: Context, private val llm: LlmSettings, priv
         providers.removeAllViews()
         val order = llm.order()
         if (order.isEmpty()) {
-            providers.addView(context.label("No AI configured yet.", 14))
+            providers.addView(context.label("এখনো কোনো AI সেট করা হয়নি।", 14))
             return
         }
         for (p in order) {
@@ -195,7 +195,7 @@ internal class SettingsView(context: Context, private val llm: LlmSettings, priv
                 gravity = Gravity.START
             }
             row.addView(text, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = context.dp(8) })
-            val tag = context.pill(if (isVision) "Vision" else "Text-Only", !isVision) {
+            val tag = context.pill(if (isVision) "ভিশন" else "শুধু টেক্সট", !isVision) {
                 joy.setCapability(p.id, model, if (isVision) "text" else "vision")
                 rebuildProviders()
                 actions.changed()
@@ -231,7 +231,7 @@ internal class SettingsView(context: Context, private val llm: LlmSettings, priv
         }
 
     private fun showSimple(title: String, items: List<String>) {
-        val list = items.ifEmpty { listOf("(empty)") }.toTypedArray()
+        val list = items.ifEmpty { listOf("(খালি)") }.toTypedArray()
         AlertDialog.Builder(context).setTitle(title).setItems(list, null)
             .setPositiveButton(android.R.string.ok, null).show()
     }
