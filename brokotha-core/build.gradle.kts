@@ -1,9 +1,10 @@
 // BroKotha core app module. Clean-room build file: plain Android + Kotlin,
 // no third-party runtime dependencies. The Kotlin sources live in
 // src/main/kotlin (package com.brokotha.core); unit tests in src/test/kotlin.
+// AGP 9-e Kotlin built-in, alada kotlin-android plugin lagbe na
+// (app module-o tai kore). Plugin dile configuration fail kore.
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 
 android {
@@ -38,12 +39,6 @@ android {
             // No release key yet: sign with the debug key so the APK installs.
             signingConfig = signingConfigs.getByName("debug")
         }
-    }
-}
-
-kotlin {
-    compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 
