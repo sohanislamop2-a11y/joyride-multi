@@ -45,6 +45,15 @@ data class Routine(
  *   OPEN_APP   <packageName> <hasAppName 0|1> <appName>
  *   WAIT       <durationMs>
  *   STOP       <hasReason 0|1> <reason>
+ *   DIAL       <target>
+ *   ALARM      <hour24> <minute> <hasLabel 0|1> <label>
+ *   TIMER      <seconds>
+ *   TORCH      <on: 1|0|-1 toggle>
+ *   VOLUME     <mode> <percent, -1 = nai>
+ *   SETTINGS   <page>
+ *   YT_SEARCH  <query>
+ *   RECENTS
+ *   NOTIFICATIONS
  *
  * Sob string field escape kora: backslash -> \\, tab -> \t, newline -> \n,
  * carriage return -> \r. Tai naam/label/text-e tab ba newline thakleo
@@ -160,6 +169,27 @@ class RoutineStore {
             is CoreAction.Stop -> join(
                 "STOP", flag(action.reason), escape(action.reason.orEmpty()),
             )
+            is CoreAction.Dial -> join("DIAL", escape(action.target))
+            is CoreAction.SetAlarm -> join(
+                "ALARM", action.hour24.toString(), action.minute.toString(),
+                flag(action.label), escape(action.label.orEmpty()),
+            )
+            is CoreAction.SetTimer -> join("TIMER", action.seconds.toString())
+            is CoreAction.Torch -> join(
+                "TORCH",
+                when (action.on) {
+                    true -> "1"
+                    false -> "0"
+                    null -> "-1"
+                },
+            )
+            is CoreAction.Volume -> join(
+                "VOLUME", action.mode.name, (action.percent ?: -1).toString(),
+            )
+            is CoreAction.OpenSettings -> join("SETTINGS", action.page.name)
+            is CoreAction.YouTubeSearch -> join("YT_SEARCH", escape(action.query))
+            CoreAction.Recents -> "RECENTS"
+            CoreAction.Notifications -> "NOTIFICATIONS"
         }
 
         private fun join(vararg fields: String): String = fields.joinToString("\t")
@@ -240,6 +270,59 @@ class RoutineStore {
                 "STOP" -> {
                     need(3)
                     CoreAction.Stop(nullable(f[1], f[2], lineNo))
+                }
+                "DIAL" -> {
+                    need(2)
+                    CoreAction.Dial(unescape(f[1], lineNo))
+                }
+                "ALARM" -> {
+                    need(5)
+                    CoreAction.SetAlarm(intAt(1), intAt(2), nullable(f[3], f[4], lineNo))
+                }
+                "TIMER" -> {
+                    need(2)
+                    CoreAction.SetTimer(intAt(1))
+                }
+                "TORCH" -> {
+                    need(2)
+                    CoreAction.Torch(
+                        when (f[1]) {
+                            "1" -> true
+                            "0" -> false
+                            "-1" -> null
+                            else -> throw IllegalArgumentException(
+                                "Line $lineNo: TORCH man thik nai: '${f[1]}'"
+                            )
+                        }
+                    )
+                }
+                "VOLUME" -> {
+                    need(3)
+                    val mode = VolumeMode.entries.firstOrNull { it.name == f[1] }
+                        ?: throw IllegalArgumentException(
+                            "Line $lineNo: ochena VOLUME mode '${f[1]}'"
+                        )
+                    CoreAction.Volume(mode, intAt(2).takeIf { it >= 0 })
+                }
+                "SETTINGS" -> {
+                    need(2)
+                    val page = SettingsPage.entries.firstOrNull { it.name == f[1] }
+                        ?: throw IllegalArgumentException(
+                            "Line $lineNo: ochena SETTINGS page '${f[1]}'"
+                        )
+                    CoreAction.OpenSettings(page)
+                }
+                "YT_SEARCH" -> {
+                    need(2)
+                    CoreAction.YouTubeSearch(unescape(f[1], lineNo))
+                }
+                "RECENTS" -> {
+                    need(1)
+                    CoreAction.Recents
+                }
+                "NOTIFICATIONS" -> {
+                    need(1)
+                    CoreAction.Notifications
                 }
                 else -> throw IllegalArgumentException(
                     "Line $lineNo: ochena action tag '${f[0]}'"

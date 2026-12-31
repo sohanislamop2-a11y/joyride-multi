@@ -19,6 +19,12 @@ import java.net.UnknownHostException
 //   200:    {"text":"<ekta JSON action string>", "provider":"cloudflare"}
 //   error:  {"error":"Bangla message","code":...}
 // AI call 401 dile ekbar re-register kore abar try hoy (token expire hole).
+// Cloud account (feature 4): POST {endpoint}account/register|login|change-pin
+//   body: {"email":..., "pin":...}  (PIN shudhu HTTPS-e jay, save hoy na)
+//   200:  {"token":"v2...","email":...,"expiresAt":"<ISO>","expiresIn":...}
+// Cloud token SettingsStore-er encrypted jaygay boshe, tai AI call-e setai
+// jay (quota account onujayi). Cloud token-e 401 ele device token-e neme
+// jawa hoy na — user-ke abar login korte bola hoy.
 // Token shudhu header-e jay — message, log ba exception-e kokhonoi na.
 // Clean-room: nijer design, karo code copy na.
 
@@ -33,6 +39,9 @@ import java.net.UnknownHostException
  * Jekono bhul hole [CoreAction.Stop] Bangla karon shoho ferot ashe —
  * andaje kaj kora hoy na.
  */
+/** Cloud register/login-er fol. [message] user-ke dekhanor moto Bangla. */
+data class CloudAuthResult(val success: Boolean, val message: String)
+
 class ServerDecisionMaker(
     private val settings: SettingsStore,
     private val numberedProvider: () -> List<NumberedItem>,
@@ -65,6 +74,11 @@ class ServerDecisionMaker(
             .toString()
 
         var outcome = callAi(endpoint, token, body)
+        if (outcome is CallOutcome.Ok && outcome.code == 401 && token.startsWith("v2.")) {
+            // Cloud login-er meyad sesh/baatil: chupchap device token-e
+            // neme gele account-er quota/porichoy hariye jabe, tai thambo.
+            return CoreAction.Stop("ক্লাউড লগইনের মেয়াদ শেষ হয়ে গেছে। আবার লগইন করুন।")
+        }
         if (outcome is CallOutcome.Ok && outcome.code == 401) {
             // Token expire/batil hoyeche mone hoy: ekbar re-register kore
             // notun token diye ekbar-i abar try. Tarporo 401 hole niche
@@ -108,6 +122,104 @@ class ServerDecisionMaker(
             toCoreAction(actionJson, token)
         } catch (e: Exception) {
             CoreAction.Stop("সার্ভারের বলা কাজটা বুঝতে পারিনি, তাই থামলাম।")
+        }
+    }
+
+
+    // --- Cloud account (sob phone-e ek login) ---
+    // Blocking network kaj — decide()-er motoi background thread theke dakbe.
+    // PIN shudhu HTTPS request-e jay; save/log/message-e kokhonoi na.
+
+    /** Notun cloud account banay (PIN 6-12 digit). Sofol hole login-o hoye jay. */
+    fun cloudRegister(email: String, pin: String, account: AccountManager): CloudAuthResult =
+        cloudAuth("account/register", email, pin, account, "অ্যাকাউন্ট তৈরি হয়ে গেছে, লগইনও হয়ে গেছে।")
+
+    /** Ager cloud account-e login — onno phone-eo ek-i email+PIN cholbe. */
+    fun cloudLogin(email: String, pin: String, account: AccountManager): CloudAuthResult =
+        cloudAuth("account/login", email, pin, account, "লগইন হয়ে গেছে।")
+
+    /** PIN bodlay; sofol hole purono sob phone-er token batil, ei phone-e notun token boshe. */
+    fun cloudChangePin(
+        email: String,
+        currentPin: String,
+        newPin: String,
+        account: AccountManager,
+    ): CloudAuthResult {
+        val cleanEmail = email.trim().lowercase()
+        cloudInputError(cleanEmail, newPin)?.let { return it }
+        val body = JSONObject()
+            .put("email", cleanEmail)
+            .put("currentPin", currentPin)
+            .put("newPin", newPin)
+            .toString()
+        return cloudAuthCall("account/change-pin", body, cleanEmail, account, "PIN বদলে গেছে।")
+    }
+
+    private fun cloudAuth(
+        path: String,
+        email: String,
+        pin: String,
+        account: AccountManager,
+        successMessage: String,
+    ): CloudAuthResult {
+        val cleanEmail = email.trim().lowercase()
+        cloudInputError(cleanEmail, pin)?.let { return it }
+        val body = JSONObject().put("email", cleanEmail).put("pin", pin).toString()
+        return cloudAuthCall(path, body, cleanEmail, account, successMessage)
+    }
+
+    private fun cloudInputError(email: String, pin: String): CloudAuthResult? = when {
+        email.isEmpty() || email.any { it.isWhitespace() } ||
+            email.indexOf('@') <= 0 || email.indexOf('.', email.indexOf('@')) <= email.indexOf('@') + 1 ->
+            CloudAuthResult(false, "ইমেইলটা ঠিক মনে হচ্ছে না।")
+        pin.length !in 6..12 || !pin.all { it.isDigit() } ->
+            CloudAuthResult(false, "PIN ৬ থেকে ১২ সংখ্যার হতে হবে।")
+        else -> null
+    }
+
+    private fun cloudAuthCall(
+        path: String,
+        body: String,
+        email: String,
+        account: AccountManager,
+        successMessage: String,
+    ): CloudAuthResult {
+        val endpoint = settings.endpoint.trim()
+        if (!endpoint.startsWith("https://")) {
+            // PIN plain HTTP-te pathano jabe na, endpoint jai hok.
+            return CloudAuthResult(false, "সার্ভারের ঠিকানা নিরাপদ নয়, তাই PIN পাঠানো যাচ্ছে না।")
+        }
+        val (code, responseText) = try {
+            postJson(endpoint.trimEnd('/') + "/" + path, null, body)
+        } catch (e: Exception) {
+            return CloudAuthResult(false, networkStop(e).reason ?: "সার্ভারের সাথে যোগাযোগ করা যাচ্ছে না।")
+        }
+        val json = try {
+            JSONObject(responseText)
+        } catch (e: Exception) {
+            return CloudAuthResult(false, "সার্ভারের উত্তর বুঝতে পারিনি।")
+        }
+        val newToken = json.optString("token").trim()
+        if (code !in 200..299 || newToken.isEmpty()) {
+            val serverError = json.optString("error").trim()
+            return CloudAuthResult(
+                false,
+                clean(serverError, newToken).ifEmpty { "লগইন করা যায়নি। একটু পরে আবার চেষ্টা করুন।" },
+            )
+        }
+        // Meyad server theke; parse na hole 30 din dhore ni na — sotty
+        // kotha: token server-ei jachai hobe, ekhane shudhu session dekhanor jonno.
+        val expiresAtMs = try {
+            java.time.Instant.parse(json.optString("expiresAt")).toEpochMilli()
+        } catch (e: Exception) {
+            System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000
+        }
+        return try {
+            settings.deviceToken = newToken // encrypted jaygay boshe
+            account.saveCloudSession(email, expiresAtMs)
+            CloudAuthResult(true, successMessage)
+        } catch (e: Exception) {
+            CloudAuthResult(false, "টোকেন নিরাপদে রাখা যায়নি। আবার চেষ্টা করুন।")
         }
     }
 

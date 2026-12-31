@@ -1,0 +1,5 @@
+# Offline Bangla model (94.4 MB) git-e rakha hoy na.
+# CI (.github/workflows/brokotha-core.yml) pinned revision theke
+# download + sha256 verify kore ekhane bosay.
+*
+!.gitignore

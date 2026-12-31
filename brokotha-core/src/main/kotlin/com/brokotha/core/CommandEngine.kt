@@ -56,10 +56,15 @@ class CommandEngine(
 
         return when (val parsed = BanglaCommandParser.parse(trimmed)) {
             is ParsedCommand.Local -> runLocal(parsed.action)
+            is ParsedCommand.Info -> infoAnswer(parsed.kind)
             is ParsedCommand.RoutineSave -> startRecording(parsed.name)
             is ParsedCommand.RoutineRun -> runRoutine(parsed.name)
             ParsedCommand.RoutineList -> listRoutines()
             is ParsedCommand.RoutineDelete -> deleteRoutine(parsed.name)
+            ParsedCommand.RoutineFinish -> finishRecording()
+            ParsedCommand.RoutineCancel ->
+                if (isRecording()) cancelRecording()
+                else "ঠিক আছে, বাতিল করলাম।"
             is ParsedCommand.NeedsAi -> runAi(parsed.task)
         }
     }
@@ -107,10 +112,67 @@ class CommandEngine(
         else "হয়ে গেছে: ${safeDescription(action)}।"
     }
 
-    /** OpenApp/Wait/Stop service chara chole, baki sob-e service lagbe. */
+    /**
+     * Gesture/back/home/recents/notification-e accessibility service lagbe.
+     * Local intent kaj (app, dial, alarm, timer, torch, volume, settings,
+     * YouTube search) service charai chole — fast.
+     */
     private fun needsService(action: CoreAction): Boolean = when (action) {
-        is CoreAction.OpenApp, is CoreAction.Wait, is CoreAction.Stop -> false
-        else -> true
+        is CoreAction.Tap, is CoreAction.LongPress, is CoreAction.Swipe,
+        is CoreAction.TypeText, CoreAction.Back, CoreAction.Home,
+        CoreAction.Recents, CoreAction.Notifications -> true
+        else -> false
+    }
+
+    /** Somoy/tarikh/battery: AI chara soja uttor, Bangla digit-e. */
+    private fun infoAnswer(kind: InfoKind): String {
+        fun bn(text: String): String =
+            text.map { ch -> if (ch in '0'..'9') '০' + (ch - '0') else ch }
+                .joinToString("")
+        val now = java.util.Calendar.getInstance()
+        return when (kind) {
+            InfoKind.TIME -> {
+                val hour24 = now.get(java.util.Calendar.HOUR_OF_DAY)
+                val minute = now.get(java.util.Calendar.MINUTE)
+                val period = when (hour24) {
+                    in 4..11 -> "সকাল"
+                    in 12..15 -> "দুপুর"
+                    in 16..18 -> "বিকাল"
+                    in 19..21 -> "সন্ধ্যা"
+                    else -> "রাত"
+                }
+                val hour12 = when {
+                    hour24 == 0 -> 12
+                    hour24 > 12 -> hour24 - 12
+                    else -> hour24
+                }
+                "$period ${bn(hour12.toString())}টা ${bn("%02d".format(minute))} মিনিট বাজে।"
+            }
+            InfoKind.DATE -> {
+                val months = listOf(
+                    "জানুয়ারি", "ফেব্রুয়ারি", "মার্চ", "এপ্রিল", "মে", "জুন",
+                    "জুলাই", "আগস্ট", "সেপ্টেম্বর", "অক্টোবর", "নভেম্বর", "ডিসেম্বর",
+                )
+                val day = now.get(java.util.Calendar.DAY_OF_MONTH)
+                val month = months[now.get(java.util.Calendar.MONTH)]
+                val year = now.get(java.util.Calendar.YEAR)
+                "আজ ${bn(day.toString())} $month, ${bn(year.toString())}।"
+            }
+            InfoKind.BATTERY -> {
+                val intent = appContext.registerReceiver(
+                    null,
+                    android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED),
+                )
+                val level = intent?.getIntExtra(
+                    android.os.BatteryManager.EXTRA_LEVEL, -1,
+                ) ?: -1
+                val scale = intent?.getIntExtra(
+                    android.os.BatteryManager.EXTRA_SCALE, -1,
+                ) ?: -1
+                if (level < 0 || scale <= 0) "ব্যাটারির খবর পেলাম না।"
+                else "ব্যাটারি ${bn((level * 100 / scale).toString())}% আছে।"
+            }
+        }
     }
 
     // ---- routine shekha (recording) ----
@@ -194,7 +256,9 @@ class CommandEngine(
         val routine = synchronized(store) { store.get(name) }
             ?: return "“$name” নামে কোনো রুটিন পেলাম না। " +
                 "“রুটিনের তালিকা” বললে শেখানো রুটিনগুলোর নাম বলবো।"
-        if (BroAccessibilityService.instance == null) return ACCESSIBILITY_MESSAGE
+        if (routine.steps.any { needsService(it.action) } &&
+            BroAccessibilityService.instance == null
+        ) return ACCESSIBILITY_MESSAGE
         onStatus("“$name” রুটিন চালাচ্ছি…")
         val result = RoutineReplay.replay(
             routine = routine,

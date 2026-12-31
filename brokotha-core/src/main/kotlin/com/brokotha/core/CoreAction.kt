@@ -53,6 +53,85 @@ sealed interface CoreAction {
         override val banglaDescription: String
             get() = if (reason.isNullOrBlank()) "কাজ থামাবো" else "কাজ থামাবো: $reason"
     }
+
+    // ---- Local command training: AI chara phone-ei hoy emon kaj ----
+
+    /** Dial screen-e number/naam bosiye khulbe; call button user nije chapbe. */
+    data class Dial(val target: String) : CoreAction {
+        override val banglaDescription: String = "“$target”-এর নম্বরে কল করার স্ক্রিন খুলবো"
+    }
+
+    data class SetAlarm(val hour24: Int, val minute: Int, val label: String? = null) : CoreAction {
+        override val banglaDescription: String
+            get() = "%02d:%02d-এ অ্যালার্ম দিবো".format(hour24, minute) +
+                if (label.isNullOrBlank()) "" else " ($label)"
+    }
+
+    data class SetTimer(val seconds: Int) : CoreAction {
+        override val banglaDescription: String
+            get() = when {
+                seconds >= 3600 && seconds % 3600 == 0 -> "${seconds / 3600} ঘণ্টার টাইমার দিবো"
+                seconds >= 60 && seconds % 60 == 0 -> "${seconds / 60} মিনিটের টাইমার দিবো"
+                seconds >= 60 -> "${seconds / 60} মিনিট ${seconds % 60} সেকেন্ডের টাইমার দিবো"
+                else -> "$seconds সেকেন্ডের টাইমার দিবো"
+            }
+    }
+
+    /** on null mane ulta-palti (toggle): jolche thakle nibhbe, na thakle jolbe. */
+    data class Torch(val on: Boolean?) : CoreAction {
+        override val banglaDescription: String
+            get() = when (on) {
+                true -> "টর্চ জ্বালাবো"
+                false -> "টর্চ নিভাবো"
+                null -> "টর্চ চালু/বন্ধ করবো"
+            }
+    }
+
+    data class Volume(val mode: VolumeMode, val percent: Int? = null) : CoreAction {
+        override val banglaDescription: String
+            get() = when (mode) {
+                VolumeMode.UP -> "শব্দ বাড়াবো"
+                VolumeMode.DOWN -> "শব্দ কমাবো"
+                VolumeMode.MUTE -> "শব্দ বন্ধ (মিউট) করবো"
+                VolumeMode.UNMUTE -> "শব্দ চালু করবো"
+                VolumeMode.SET -> "শব্দ $percent% করবো"
+                VolumeMode.SILENT -> "ফোন সাইলেন্ট করবো"
+                VolumeMode.VIBRATE -> "ফোন ভাইব্রেট মোডে দিবো"
+                VolumeMode.NORMAL -> "ফোনের রিং চালু করবো"
+            }
+    }
+
+    data class OpenSettings(val page: SettingsPage) : CoreAction {
+        override val banglaDescription: String = "${page.banglaName} সেটিংস খুলবো"
+    }
+
+    data class YouTubeSearch(val query: String) : CoreAction {
+        override val banglaDescription: String = "ইউটিউবে “$query” খুঁজবো"
+    }
+
+    data object Recents : CoreAction {
+        override val banglaDescription: String = "সাম্প্রতিক অ্যাপগুলো দেখাবো"
+    }
+
+    data object Notifications : CoreAction {
+        override val banglaDescription: String = "নোটিফিকেশন দেখাবো"
+    }
+}
+
+enum class VolumeMode { UP, DOWN, MUTE, UNMUTE, SET, SILENT, VIBRATE, NORMAL }
+
+enum class SettingsPage(val banglaName: String) {
+    WIFI("ওয়াই-ফাই"),
+    BLUETOOTH("ব্লুটুথ"),
+    DISPLAY("ডিসপ্লে"),
+    BATTERY("ব্যাটারি"),
+    DATA("মোবাইল ডাটা"),
+    AIRPLANE("এয়ারপ্লেন মোড"),
+    LOCATION("লোকেশন"),
+    SOUND("সাউন্ড"),
+    APPS("অ্যাপ"),
+    LANGUAGE("ভাষা"),
+    GENERAL(""),
 }
 
 enum class SafetyDecision { ALLOW, NEED_CONFIRMATION, BLOCK }

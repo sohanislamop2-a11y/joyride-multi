@@ -28,7 +28,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Voxa-r main screen — pura programmatic UI, Compose/XML layout nai.
- * Upor mach bondhu, majhe mic + lekha command, niche settings/login.
+ * Upor Voxa voice orb, majhe mic + lekha command, niche settings/login.
  * Command background thread-e chole; bipodjonok kaj-e AlertDialog-e
  * user-er "ha" na pele egobe na.
  */
@@ -43,7 +43,8 @@ class MainActivity : Activity() {
     private val executor = Executors.newSingleThreadExecutor()
     private val running = AtomicBoolean(false)
 
-    private lateinit var fish: FishView
+    private lateinit var voiceOrb: TextView
+    private lateinit var orbCaption: TextView
     private lateinit var statusText: TextView
     private lateinit var accountText: TextView
     private lateinit var accessText: TextView
@@ -86,6 +87,33 @@ class MainActivity : Activity() {
             setColor(color)
             cornerRadius = dp(radiusDp).toFloat()
         }
+
+    /** Dark prothom look-er sathe miliye gol voice orb; active hole ujjol teal. */
+    private fun orbBackground(active: Boolean): GradientDrawable =
+        GradientDrawable().apply {
+            setShape(GradientDrawable.OVAL)
+            setGradientType(GradientDrawable.RADIAL_GRADIENT)
+            setColors(
+                intArrayOf(
+                    if (active) Color.rgb(72, 230, 210) else Color.rgb(28, 150, 175),
+                    Color.rgb(8, 52, 74),
+                ),
+            )
+            setGradientRadius(dp(72).toFloat())
+            setStroke(
+                dp(2),
+                if (active) Color.rgb(170, 250, 240) else Color.argb(140, 170, 215, 225),
+            )
+        }
+
+    private fun setOrbState(active: Boolean, caption: String) {
+        runOnUiThread {
+            if (!::voiceOrb.isInitialized) return@runOnUiThread
+            voiceOrb.background = orbBackground(active)
+            voiceOrb.text = if (active) "◉" else "🎤"
+            orbCaption.text = caption
+        }
+    }
 
     private fun label(text: String, sizeSp: Float = 15f, bold: Boolean = false): TextView =
         TextView(this).apply {
@@ -149,12 +177,32 @@ class MainActivity : Activity() {
             )
         }
 
-        fish = FishView(this).apply {
+        // Clean Voxa voice orb — ager dark gradient look, kono character nai.
+        val orbWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(170),
             )
         }
-        root.addView(fish)
+        voiceOrb = TextView(this).apply {
+            text = "🎤"
+            textSize = 44f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = orbBackground(active = false)
+            layoutParams = LinearLayout.LayoutParams(dp(112), dp(112))
+        }
+        orbWrap.addView(voiceOrb)
+        orbCaption = TextView(this).apply {
+            text = "Voxa ready"
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(170, 215, 225))
+            setPadding(0, dp(8), 0, 0)
+        }
+        orbWrap.addView(orbCaption)
+        root.addView(orbWrap)
 
         root.addView(TextView(this).apply {
             text = "Voxa"
@@ -300,14 +348,14 @@ class MainActivity : Activity() {
             this,
             onResult = { spoken ->
                 runOnUiThread {
-                    fish.excited = false
+                    setOrbState(active = false, caption = "Voxa ready")
                     commandInput.setText(spoken)
                     runCommand(spoken)
                 }
             },
             onError = { message ->
                 runOnUiThread {
-                    fish.excited = false
+                    setOrbState(active = false, caption = "Voxa ready")
                     sound.error()
                     setStatus(message)
                 }
@@ -327,7 +375,7 @@ class MainActivity : Activity() {
     }
 
     private fun startListening() {
-        fish.excited = true
+        setOrbState(active = true, caption = "শুনছি…")
         sound.listen()
         setStatus("শুনছি… বাংলায় বলো 🎧")
         voiceManager().startListening()
@@ -373,7 +421,7 @@ class MainActivity : Activity() {
             setStatus("একটা কাজ এখনো চলছে। শেষ হোক, অথবা STOP চাপো।")
             return
         }
-        fish.excited = true
+        setOrbState(active = true, caption = "কাজ চলছে…")
         setStatus("কাজ শুরু করছি: “$command”")
         executor.execute {
             val result = try {
@@ -383,7 +431,7 @@ class MainActivity : Activity() {
             }
             running.set(false)
             runOnUiThread {
-                fish.excited = false
+                setOrbState(active = false, caption = "Voxa ready")
                 refreshAccount()
                 setStatus(result)
                 sound.success()
@@ -394,7 +442,7 @@ class MainActivity : Activity() {
 
     private fun onStopPressed() {
         engine?.requestStop()
-        fish.excited = false
+        setOrbState(active = false, caption = "Voxa ready")
         sound.stop()
         setStatus("থামানোর বলা হয়েছে ⛔")
     }

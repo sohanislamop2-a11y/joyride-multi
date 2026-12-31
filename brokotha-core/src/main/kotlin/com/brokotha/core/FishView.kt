@@ -1,6 +1,8 @@
 package com.brokotha.core
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -13,10 +15,20 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 /**
- * BroKotha-r mach bondhu — pura canvas-e aka, kono chobi file nai.
- * Mach-ta aste aste shatar kate, lej nare, mukh diye bubble chare,
- * majhe majhe chokh pitpit kore. [excited] true hole druto shatar kate
- * (mic shunche ba kaj cholche bojhate).
+ * Voxa-r mach bondhu.
+ *
+ * Prothom pochondo: assets/fish/fish_frame_000.png … 047.png (48 frame,
+ * 512x512 transparent) frame animation. Frame gulo ekbar-i background
+ * thread-e decode hoye shared cache-e thake (sorbochcho 512px), tai
+ * Intro ar Main duijaygay-i eki cache kaj kore, abar decode hoy na.
+ *
+ * Cache ready na howa porjonto, ba kono frame na pele / decode fail
+ * hole / OOM hole, ager pura Canvas-e aka mach-tai fallback hisebe
+ * chole — faka screen ba crash hobe na. Frame mode-e bubble/seaweed
+ * chobir vitorei ache, tai canvas-er bubble/seaweed tokhon aka hoy na.
+ *
+ * [excited] true hole druto shatar kate (mic shunche ba kaj cholche
+ * bojhate) ar frame-o druto chole (24 fps, nahole 12 fps).
  */
 class FishView @JvmOverloads constructor(
     context: Context,
@@ -50,9 +62,18 @@ class FishView @JvmOverloads constructor(
     private var lastBubbleAt = 0L
     private var running = false
 
+    private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val frameDst = RectF()
+
+    /** Frame animation-er choloman obosthan (frame number, vognangsho soho). */
+    private var framePhase = 0.0
+    private var lastDrawAt = 0L
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         running = true
+        lastDrawAt = 0L
+        ensureFramesLoading(context.applicationContext)
         postInvalidateOnAnimation()
     }
 
@@ -71,8 +92,6 @@ class FishView @JvmOverloads constructor(
         val t = now / 1000.0
         val speed = if (excited) 0.55 else 0.22
 
-        drawSeaweed(canvas, w, h, t)
-
         // Mach-ta dan-bam ghure; prante gele mukh ultay.
         val cycle = (t * speed) % 2.0
         val goingRight = cycle < 1.0
@@ -83,11 +102,54 @@ class FishView @JvmOverloads constructor(
         val cy = h * 0.52f + (sin(t * 2.1) * h * 0.055).toFloat()
         val dir = if (goingRight) 1f else -1f
 
-        spawnBubble(now, cx + dir * fishLen * 0.48f, cy - fishLen * 0.05f)
-        drawBubbles(canvas, h)
-        drawFish(canvas, cx, cy, fishLen, dir, t)
+        val frames = readyFrames()
+        if (frames != null) {
+            drawFrameFish(canvas, frames, now, cx, cy, fishLen, dir)
+        } else {
+            // Canvas fallback: cache ready na / fail — ager aka mach.
+            lastDrawAt = now
+            drawSeaweed(canvas, w, h, t)
+            spawnBubble(now, cx + dir * fishLen * 0.48f, cy - fishLen * 0.05f)
+            drawBubbles(canvas, h)
+            drawFish(canvas, cx, cy, fishLen, dir, t)
+        }
 
         if (running) postInvalidateOnAnimation()
+    }
+
+    /**
+     * 48 frame-er animation: excited hole 24 fps, nahole 12 fps.
+     * Frame chobite mach pray 88% chaora ar kendro theke ektu upore,
+     * tai draw size/offset shei onujayi milano.
+     */
+    private fun drawFrameFish(
+        canvas: Canvas,
+        frames: Array<Bitmap>,
+        now: Long,
+        cx: Float,
+        cy: Float,
+        fishLen: Float,
+        dir: Float,
+    ) {
+        val dtMs = if (lastDrawAt == 0L) 0L else (now - lastDrawAt).coerceIn(0L, 100L)
+        lastDrawAt = now
+        val fps = if (excited) 24.0 else 12.0
+        framePhase = (framePhase + dtMs * fps / 1000.0) % FRAME_COUNT
+        val bitmap = frames[framePhase.toInt()]
+
+        val drawSize = fishLen / 0.88f
+        val frameCx = cx
+        val frameCy = cy + drawSize * 0.08f
+        frameDst.set(
+            frameCx - drawSize / 2f,
+            frameCy - drawSize / 2f,
+            frameCx + drawSize / 2f,
+            frameCy + drawSize / 2f,
+        )
+        canvas.save()
+        if (dir < 0f) canvas.scale(-1f, 1f, frameCx, frameCy)
+        canvas.drawBitmap(bitmap, null, frameDst, framePaint)
+        canvas.restore()
     }
 
     private fun drawFish(canvas: Canvas, cx: Float, cy: Float, len: Float, dir: Float, t: Double) {
@@ -234,6 +296,81 @@ class FishView @JvmOverloads constructor(
                 quadTo(baseX + sway, h - weedH * 0.55f, baseX - sway * 0.6f, h - weedH)
             }
             canvas.drawPath(path, weedPaint)
+        }
+    }
+
+    private companion object {
+        const val FRAME_COUNT = 48
+        const val MAX_FRAME_PX = 512
+
+        private enum class FramesState { NOT_STARTED, LOADING, READY, FAILED }
+
+        @Volatile
+        private var framesState = FramesState.NOT_STARTED
+
+        /** Sob frame ready holei ekbare publish hoy; ordhek cache kokhono na. */
+        @Volatile
+        private var cachedFrames: Array<Bitmap>? = null
+
+        fun readyFrames(): Array<Bitmap>? =
+            if (framesState == FramesState.READY) cachedFrames else null
+
+        /**
+         * Prothom FishView attach hole ekbar background thread-e 48 frame
+         * decode kore. Jekono frame miss/fail/OOM hole FAILED — tokhon
+         * Canvas fallback-i cholbe, bar bar try kore battery/RAM khabe na.
+         */
+        fun ensureFramesLoading(appContext: Context) {
+            synchronized(this) {
+                if (framesState != FramesState.NOT_STARTED) return
+                framesState = FramesState.LOADING
+            }
+            Thread({
+                val decoded = ArrayList<Bitmap>(FRAME_COUNT)
+                try {
+                    for (i in 0 until FRAME_COUNT) {
+                        val name = "fish/fish_frame_%03d.png".format(i)
+                        val bitmap = decodeFrame(appContext, name)
+                            ?: throw IllegalStateException("frame decode fail: $name")
+                        decoded.add(bitmap)
+                    }
+                    cachedFrames = decoded.toTypedArray()
+                    framesState = FramesState.READY
+                } catch (e: Exception) {
+                    fail(decoded)
+                } catch (e: OutOfMemoryError) {
+                    fail(decoded)
+                }
+            }, "voxa-fish-frames").apply { isDaemon = true }.start()
+        }
+
+        private fun fail(decoded: List<Bitmap>) {
+            decoded.forEach { if (!it.isRecycled) it.recycle() }
+            cachedFrames = null
+            framesState = FramesState.FAILED
+        }
+
+        /** Sorbochcho 512px-e decode: boro chobi ele inSampleSize diye namay. */
+        private fun decodeFrame(appContext: Context, assetName: String): Bitmap? {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            appContext.assets.open(assetName).use {
+                BitmapFactory.decodeStream(it, null, bounds)
+            }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+            // 512x512 source-e sample 1 thake; tar cheye boro hole
+            // 512px ba tar niche namiye decode hoy.
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > MAX_FRAME_PX) {
+                sample *= 2
+            }
+            val options = BitmapFactory.Options().apply {
+                inSampleSize = sample
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            return appContext.assets.open(assetName).use {
+                BitmapFactory.decodeStream(it, null, options)
+            }
         }
     }
 }

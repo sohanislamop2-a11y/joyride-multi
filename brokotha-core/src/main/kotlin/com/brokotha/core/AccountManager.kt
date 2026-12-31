@@ -7,18 +7,25 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 
 // BroKotha clean-room Part3: local account + 30 minute-er free trial.
-// Account phone-ei thake (SharedPreferences) — server nai, key/token nai.
-// PIN plain rakha hoy na: prottek account-er alada salt diye SHA-256 hash rakha hoy.
+// Local account phone-ei thake (SharedPreferences), PIN plain rakha hoy na:
+// prottek account-er alada salt diye SHA-256 hash rakha hoy.
 // Trial prothom start-e shuru hoy; 30 min sesh hole login chara canUse() false.
+//
+// Cloud account (feature 4): ek-i account sob phone-e. Asol account server-e
+// (worker.js /account/*, KV-te salt+PBKDF2 hash, PIN plain na). Ei file-e
+// shudhu cloud email + session-er meyad thake; cloud token ekhane rakha hoy
+// na — ServerClient seta SettingsStore-er encrypted token jaygay rakhe.
+// Network kaj ServerClient.cloudRegister/cloudLogin-e; ekhane shudhu obostha.
 
 class AccountManager(context: Context) {
 
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    /** Account banano ache ar login session chalu ache kina. */
+    /** Local ba cloud — jekono login session chalu ache kina. */
     fun isLoggedIn(): Boolean =
-        prefs.getBoolean(KEY_LOGGED_IN, false) && prefs.contains(KEY_EMAIL)
+        (prefs.getBoolean(KEY_LOGGED_IN, false) && prefs.contains(KEY_EMAIL)) ||
+            cloudSessionActive()
 
     /** Trial shuru hoyeche ar 30 min ekhono sesh hoyni kina. */
     fun trialActive(): Boolean {
@@ -80,6 +87,38 @@ class AccountManager(context: Context) {
     /** App bebohar kora jabe kina: login thakle ha, na hole trial chalu thakle ha. */
     fun canUse(): Boolean = isLoggedIn() || trialActive()
 
+    // --- Cloud session-er obostha (token ekhane na, ServerClient rakhe) ---
+
+    /** Cloud login kora email, na thakle null. */
+    fun cloudEmail(): String? = prefs.getString(KEY_CLOUD_EMAIL, null)
+
+    /** Cloud session ache ar meyad sesh hoyni kina. */
+    fun cloudSessionActive(): Boolean =
+        prefs.contains(KEY_CLOUD_EMAIL) &&
+            prefs.getLong(KEY_CLOUD_EXPIRES_AT, 0L) > System.currentTimeMillis()
+
+    /**
+     * Server cloud login sofol bolle ServerClient eta dake.
+     * [expiresAtMs] server-er deya meyad (epoch millisecond).
+     */
+    fun saveCloudSession(email: String, expiresAtMs: Long) {
+        prefs.edit()
+            .putString(KEY_CLOUD_EMAIL, email.trim().lowercase())
+            .putLong(KEY_CLOUD_EXPIRES_AT, expiresAtMs)
+            .apply()
+    }
+
+    /** Cloud session muche dao (token ServerClient alada kore muchbe). */
+    fun clearCloudSession() {
+        prefs.edit().remove(KEY_CLOUD_EMAIL).remove(KEY_CLOUD_EXPIRES_AT).apply()
+    }
+
+    /** Local + cloud duitai logout. Trial-er somoy bodlay na. */
+    fun logout() {
+        prefs.edit().putBoolean(KEY_LOGGED_IN, false).apply()
+        clearCloudSession()
+    }
+
     private fun isValidEmail(email: String): Boolean {
         if (email.isEmpty() || email.any { it.isWhitespace() }) return false
         val at = email.indexOf('@')
@@ -111,6 +150,8 @@ class AccountManager(context: Context) {
         const val KEY_PIN_HASH = "pin_hash"
         const val KEY_LOGGED_IN = "logged_in"
         const val KEY_TRIAL_START = "trial_start_ms"
+        const val KEY_CLOUD_EMAIL = "cloud_email"
+        const val KEY_CLOUD_EXPIRES_AT = "cloud_expires_at_ms"
         const val SALT_BYTES = 16
         const val MIN_PIN_LENGTH = 4
         const val TRIAL_DURATION_MS = 30L * 60L * 1000L

@@ -107,6 +107,14 @@ class BroAccessibilityService : AccessibilityService() {
     fun goHome(): Boolean =
         performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
 
+    /** সাম্প্রতিক অ্যাপের তালিকা। */
+    fun goRecents(): Boolean =
+        performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
+
+    /** নোটিফিকেশন প্যানেল খোলা। */
+    fun openNotifications(): Boolean =
+        performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
+
     /** ফোকাসড ইডিটেবলে টেক্সট সেট করে; পাসওয়ার্ড ফিল্ডে false। */
     fun setFocusedText(text: String): Boolean {
         val root = rootInActiveWindow ?: return false
