@@ -11,7 +11,7 @@
     <string name="replay_setup">সেটআপ আবার চালান</string>
     <string name="sign_out">সাইন আউট করুন</string>
     <string name="choose_ai">আপনার AI বেছে নিন</string>
-    <string name="use_another_ai">Claude, Gemini বা অন্য কোনো AI ব্যবহার করুন</string>
+    <string name="use_another_ai">অন্য কোনো AI ব্যবহার করুন</string>
     <string name="provider_choice">%1$s  ▾</string>
     <string name="powered_by">AI: %1$s</string>
     <string name="server_notice">আপনার অনুরোধ, স্ক্রিনের লেখা ও স্ক্রিনশট শুধু আপনার দেওয়া সার্ভারেই যায়। Ollama, LM Studio বা যেকোনো OpenAI-সামঞ্জস্যপূর্ণ সার্ভার ব্যবহার করুন।</string>
@@ -106,7 +106,7 @@
     <string name="access">সেশনের সময় Joyride আপনার হয়ে ফোকাস করা উইন্ডো পড়ে, ট্যাপ করে, সোয়াইপ করে এবং লেখা সম্পাদনা করে। স্ক্রিন শেয়ারিং আলাদাভাবে শুরু হয়। নিয়ন্ত্রণ শেষ করতে Joyride-এ ফিরে ‘বন্ধ করুন’-এ ট্যাপ করুন।</string>
     <string name="meet_joy">Joy-এর সঙ্গে পরিচিত হতে ফয়েলের পাউচটি খুলুন</string>
     <string name="greeting">"হাই, আমি Joy।"</string>
-    <string name="sharing_notice">ব্যবহারের সময় Joyride মাইক্রোফোন ও স্ক্রিনের তথ্য ChatGPT-এর সঙ্গে ভাগ করে।</string>
+    <string name="sharing_notice">ব্যবহারের সময় Joyride মাইক্রোফোন ও স্ক্রিনের তথ্য Gemini-এর সঙ্গে ভাগ করে।</string>
     <string name="enable_controls">আপনার ইনস্টল করা যেকোনো অ্যাপ Joy-কে ব্যবহার করতে দিতে %1$s চালু করুন।</string>
     <string name="access_help_title">Android কি Joyride আটকে দিয়েছে?</string>
     <string name="access_help">App info-তে ⋮-এ ট্যাপ করে\n<b>Allow restricted settings</b> বেছে নিন।</string>

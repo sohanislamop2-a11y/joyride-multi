@@ -54,9 +54,12 @@ class MainActivity : ComponentActivity() {
     private enum class Page { WELCOME, SIGN_IN, PROVIDER, ACCESS, HOME, SETTINGS, ENGINE, TOOLS }
     private val login by lazy { ChatLogin(applicationContext) }
     private val llm by lazy { LlmSettings(applicationContext) }
-    private val usesChatGpt get() = llm.provider == LlmProvider.CHATGPT
-    // Skydive needs a ChatGPT sign-in. Every other AI needs an API key or server address.
-    private val ready get() = if (usesChatGpt) login.signedIn else llm.ready
+    private val geminiReady get() = llm.isSetUp(LlmProvider.GEMINI)
+    // Old installs may still have ChatGPT saved. LlmSettings.plan() then runs Gemini's key
+    // vault, but llm.ready is isSetUp(CHATGPT), always false, so check Gemini here instead:
+    // otherwise those installs stick at a ChatGPT sign-in they never asked for.
+    private val usesChatGpt get() = llm.provider == LlmProvider.CHATGPT && !geminiReady
+    private val ready get() = if (llm.provider == LlmProvider.CHATGPT) geminiReady else llm.ready
     private val setup by lazy { getSharedPreferences("setup", MODE_PRIVATE) }
     private val live get() = SkydiveForeground.active != null
     private val connected get() = SkydiveWindows.instance != null
@@ -115,7 +118,7 @@ class MainActivity : ComponentActivity() {
             live -> Page.HOME
             saved != null -> saved
             !setup.getBoolean("welcomed", false) -> Page.WELCOME
-            !ready -> Page.SIGN_IN
+            !ready -> Page.PROVIDER
             !setup.getBoolean("finished", false) -> Page.ACCESS
             else -> Page.HOME
         })
@@ -139,16 +142,17 @@ class MainActivity : ComponentActivity() {
         offerWidget = false
         page = next
         val intro = (current as? WelcomeView)?.takeIf {
-            next == Page.SIGN_IN && it.width > 0 && ValueAnimator.areAnimatorsEnabled()
+            next == Page.PROVIDER && it.width > 0 && ValueAnimator.areAnimatorsEnabled()
         }
         if (intro == null) pages.removeAllViews()
         val screen = when (next) {
             Page.WELCOME -> WelcomeView(this, unwrapped) {
                 unwrapped = true
                 setup.edit().putBoolean("welcomed", true).apply()
-                show(Page.SIGN_IN)
+                show(Page.PROVIDER)
             }
-            Page.SIGN_IN -> SetupView(this, false, ::goBack, ::signIn, ::chooseProvider)
+            // Legacy page only: it now points at the Gemini key screen, never ChatGPT sign-in.
+            Page.SIGN_IN -> SetupView(this, false, ::goBack, ::chooseProvider, ::chooseProvider)
             Page.PROVIDER -> ProviderView(this, llm, providerActions)
             Page.ACCESS -> SetupView(this, true, ::goBack, ::enableAccess, ::skip)
             Page.HOME -> HomeView(this, {
@@ -187,7 +191,7 @@ class MainActivity : ComponentActivity() {
     private fun goBack() {
         when (page) {
             Page.SIGN_IN -> { unwrapped = true; show(Page.WELCOME) }
-            Page.PROVIDER -> show(if (ready && setup.getBoolean("finished", false)) Page.HOME else Page.SIGN_IN)
+            Page.PROVIDER -> show(if (ready && setup.getBoolean("finished", false)) Page.HOME else Page.WELCOME)
             Page.SETTINGS -> show(Page.HOME)
             Page.ENGINE, Page.TOOLS -> show(Page.SETTINGS)
             Page.ACCESS -> {
@@ -198,7 +202,7 @@ class MainActivity : ComponentActivity() {
                         accessStep = AccessStep.INTRO
                         show(Page.ACCESS, rebuild = true)
                     }
-                    AccessStep.INTRO -> if (pendingStart) skip() else show(Page.SIGN_IN)
+                    AccessStep.INTRO -> if (pendingStart) skip() else show(Page.PROVIDER)
                 }
             }
             else -> Unit
@@ -224,18 +228,15 @@ class MainActivity : ComponentActivity() {
         if ((page == Page.ACCESS || page == Page.HOME) && !ready && !live) {
             pendingStart = false
             controlsWait.deadline = 0L
-            return show(Page.SIGN_IN)
+            return show(Page.PROVIDER)
         }
         if (page == Page.ACCESS && (accessStep != AccessStep.INTRO || pendingStart) && controlsEnabled) return finishSetup()
         when (val view = current) {
             is SetupView -> if (page == Page.SIGN_IN) {
-                val title = "I'm powered by ChatGPT"
-                if (finishingLogin) view.show(title, getString(R.string.sharing_notice), "Finishing sign-in…", busy = true)
-                else if (signing) view.show(title, "Finish sign-in in your browser, then return here.",
-                    if (browserUrl == null) "Opening sign-in…" else "Continue sign-in", busy = browserUrl == null)
-                else view.show(title,
-                    signInError ?: getString(R.string.sharing_notice),
-                    if (login.signedIn) "Continue" else "Sign in with ChatGPT", other = getString(R.string.use_another_ai))
+                view.show("আমি Gemini দিয়ে চলি",
+                    "ব্যবহারের সময় আপনার মাইক্রোফোন ও স্ক্রিনের তথ্য Gemini-তে যাবে। " +
+                        "শুরু করতে অ্যাপের ভেতরে আপনার Gemini API key বসাতে হবে — বাইরে কোথাও সাইন ইন করতে হবে না।",
+                    "Gemini key বসান", other = getString(R.string.use_another_ai))
             } else {
                 val title = "I can use any app you ask me to"
                 val controls = getString(R.string.controls_name)
@@ -246,11 +247,13 @@ class MainActivity : ComponentActivity() {
                     "Enable app access", canSkip = true)
             }
             is HomeView -> {
-                view.showProvider(if (usesChatGpt) llm.provider.label else "${llm.provider.shortLabel} · ${llm.model(llm.provider)}",
+                // A saved ChatGPT choice with a Gemini key actually runs Gemini (see plan()).
+                val shown = if (llm.provider == LlmProvider.CHATGPT && geminiReady) LlmProvider.GEMINI else llm.provider
+                view.showProvider(if (usesChatGpt) shown.label else "${shown.shortLabel} · ${llm.model(shown)}",
                     canType = !usesChatGpt, live = live || pendingStart)
                 if ((accessDenied || awaitingLogin) && !live) {
                     if (signing || (accessDenied && (!awaitingLogin || signInError != null))) {
-                        return view.showAccount(signing, finishingLogin, browserUrl != null, signInError, ::signIn, ::chooseProvider)
+                        return view.showAccount(signing, finishingLogin, browserUrl != null, signInError, ::chooseProvider, ::chooseProvider)
                     }
                     message = signInError.orEmpty()
                     awaitingLogin = false
@@ -581,12 +584,13 @@ class MainActivity : ComponentActivity() {
             accessDenied = false
             awaitingLogin = false
             if (usesChatGpt) login.signOut() else {
-                llm.forget(llm.provider)
-                llm.provider = LlmProvider.CHATGPT
+                // Forget the AI actually running: a saved ChatGPT choice runs the Gemini vault.
+                llm.forget(if (llm.provider == LlmProvider.CHATGPT) LlmProvider.GEMINI else llm.provider)
+                llm.provider = LlmProvider.GEMINI
             }
             setup.edit().remove("finished").apply()
             message = ""
-            show(Page.SIGN_IN)
+            show(Page.PROVIDER)
             true
         }
         options.menu.add("💬 চ্যাট").setOnMenuItemClickListener {
@@ -636,7 +640,7 @@ class MainActivity : ComponentActivity() {
     private fun beginShare(task: String) {
         offerWidget = false
         message = ""
-        if (!ready) return show(Page.SIGN_IN)
+        if (!ready) return show(Page.PROVIDER)
         pendingTask = task
         pendingStart = true
         controlsWait.begin(SystemClock.uptimeMillis())
