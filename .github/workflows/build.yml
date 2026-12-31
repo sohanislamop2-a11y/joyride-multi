@@ -1,6 +1,7 @@
 name: Build APK
 
 on:
+  workflow_dispatch:
   push:
     branches: [main, master]
     paths-ignore:
@@ -28,6 +29,59 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # Fish frames + sound WAV are generated, not committed (see
+      # brokotha-core/heavy-ci-generate.md). Without this the Voxa
+      # heavy APK would ship without its fish/sound assets.
+      - name: Generate Voxa assets (fish + sound)
+        run: |
+          pip install pillow
+          python brokotha-core/fish-assets-generator.py
+          if [ -f brokotha-core/sound-assets-generator.py ]; then
+            python brokotha-core/sound-assets-generator.py
+          else
+            echo "::warning::brokotha-core/sound-assets-generator.py nai - sound generate skip, committed WAV use hobe"
+          fi
+          echo "fish frames: $(ls brokotha-core/src/main/assets/fish | wc -l)"
+          ls brokotha-core/src/main/assets/sound || true
+
+      # Offline Bangla model (~94 MB) is not in git (assets/model/.gitignore);
+      # CI downloads it from the pinned Hugging Face revision and verifies
+      # every file's sha256 before the build (brokotha-core/heavy-model-ci.md).
+      - name: Cache offline Bangla model (Vosk bn)
+        uses: actions/cache@v4
+        with:
+          path: brokotha-core/src/main/assets/model
+          key: vosk-bn-501097ae5257e5859d7956b50e4ba53a3f2be106
+
+      - name: Download + verify offline Bangla model (Vosk bn, Apache-2.0)
+        run: |
+          set -euo pipefail
+          DEST="brokotha-core/src/main/assets/model"
+          BASE="https://huggingface.co/alphacep/vosk-model-small-streaming-bn/resolve/501097ae5257e5859d7956b50e4ba53a3f2be106"
+          mkdir -p "$DEST"
+          fetch() {
+            src="$1"; out="$2"; sum="$3"
+            if [ -f "$DEST/$out" ] && echo "$sum  $DEST/$out" | sha256sum -c - >/dev/null 2>&1; then
+              echo "cached OK: $out"
+              return 0
+            fi
+            curl -fL --retry 3 -o "$DEST/$out.tmp" "$BASE/$src"
+            echo "$sum  $DEST/$out.tmp" | sha256sum -c -
+            mv "$DEST/$out.tmp" "$DEST/$out"
+          }
+          fetch "am-onnx/encoder.onnx" "encoder.onnx" "779f2412d6fa56f76be9fe71349cdf3edd10434ae9b1fc5e49834fb904320516"
+          fetch "am-onnx/decoder.onnx" "decoder.onnx" "fc03e8ca154593b95748198a56de115d4e6048d97c41692f93dfefb05f3693b4"
+          fetch "am-onnx/joiner.onnx" "joiner.onnx" "1df7319f4f9c36d7130cacaf629e1d52e904070e7a14bca9d4f209edeb162da6"
+          fetch "lang/tokens.txt" "tokens.txt" "6f3a4d64d7da07e7dd7f3fd679e07607be3ec149d1b807726dbb8bbcc80a9fe1"
+          fetch "lang/bpe.model" "bpe.model" "c0581bb51956c647018fc6c0d6b625e203ca7b6460ea054d76582dc8aee0c8ad"
+          fetch "lang/unigram_500.vocab" "unigram_500.vocab" "b580649f4edb7f23581a0531db5c95eebf82c7185eabcf3e1f8439204577ad5f"
+          fetch "README.md" "MODEL-README.md" "345822b8a857633df1d73eab322e05fa074bec4eb769c2e624053d949665922e"
+          ls -lh "$DEST"
+
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -46,6 +100,7 @@ jobs:
           echo "SKYDROID_STORE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
 
       # Gradle downloads the missing SDK platform and build tools by itself.
+      # assembleRelease builds both :app (Joyride) and :brokotha-core (Voxa heavy).
       - name: Build
         env:
           SKYDROID_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
@@ -57,10 +112,14 @@ jobs:
         id: apk
         run: |
           version=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          voxa_version=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' brokotha-core/build.gradle.kts)
           tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/joyride-multi-$version.apk"
+          cp brokotha-core/build/outputs/apk/release/brokotha-core-release.apk "dist/voxa-$voxa_version.apk"
           "$tools/apksigner" verify --verbose --print-certs "dist/joyride-multi-$version.apk"
+          "$tools/apksigner" verify --verbose --print-certs "dist/voxa-$voxa_version.apk"
+          ls -lh dist/
           (cd dist && sha256sum ./*.apk > SHA256SUMS.txt && cat SHA256SUMS.txt)
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
@@ -81,8 +140,8 @@ jobs:
             note="Signed with a temporary debug key. Uninstall the previous build before installing this one."
           fi
           gh release create "v$VERSION" dist/* --target "$GITHUB_SHA" --latest \
-            --title "Joyride Multi $VERSION" \
-            --notes "Android 8.0 or later. $note"
+            --title "Joyride Multi v$VERSION + Voxa heavy" \
+            --notes "Android 8.0 or later. Voxa heavy APK (offline Bangla voice model, fish animation, sound pack) is voxa-*.apk in this release. $note"
 
   # Reports problems without holding back an APK that already compiles.
   checks:
@@ -91,6 +150,20 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # Generated res/assets (fish, sound, icon) are needed by lint/tests too;
+      # the offline model is not (only the release APK job downloads it).
+      - name: Generate Voxa assets (fish + sound)
+        run: |
+          pip install pillow
+          python brokotha-core/fish-assets-generator.py
+          if [ -f brokotha-core/sound-assets-generator.py ]; then
+            python brokotha-core/sound-assets-generator.py
+          else
+            echo "::warning::brokotha-core/sound-assets-generator.py nai - sound generate skip, committed WAV use hobe"
+          fi
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -101,7 +174,8 @@ jobs:
           node-version: 24
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-      - run: node --test tests/*.test.mjs
+      - name: Node tests
+        run: node --test tests/*.test.mjs
       - name: Unit tests
         run: |
           chmod +x gradlew
