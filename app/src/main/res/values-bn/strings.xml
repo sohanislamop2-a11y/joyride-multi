@@ -1,7 +1,7 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name" translatable="false">Joyride Multi</string>
     <string name="skydive_access_title">আপনার অ্যাকাউন্টে Skydive পাওয়া যাচ্ছে না</string>
-    <string name="skydive_access_detail">EU, Switzerland ও UK-এর বাইরে সমর্থিত অঞ্চলে ChatGPT Pro-এর সঙ্গে Skydive পাওয়া যায়। <a href="https://openai.com/index/meet-skydive/">আরও&#160;জানুন</a></string>
+    <string name="skydive_access_detail">Gemini দিয়ে চলবে। API key অ্যাপের ভেতরে বসান।</string>
     <string name="switch_account">অ্যাকাউন্ট বা ওয়ার্কস্পেস বদলান</string>
     <string name="controls_name">Joyride Multi কন্ট্রোলস</string>
     <string name="controls_wait">Joyride Multi কন্ট্রোলসে সংযোগ হচ্ছে…</string>
@@ -72,7 +72,7 @@
     <string name="save_and_test">পরীক্ষা করে সংরক্ষণ করুন</string>
     <string name="save_anyway">তবুও সংরক্ষণ করুন</string>
     <string name="testing">পরীক্ষা করা হচ্ছে…</string>
-    <string name="use_chatgpt">ChatGPT ব্যবহার করুন</string>
+    <string name="use_chatgpt">Gemini ব্যবহার করুন</string>
     <string name="bad_address">পুরো https:// ঠিকানা দিন। সাধারণ http:// শুধু আপনার নিজের নেটওয়ার্কেই কাজ করে।</string>
     <string name="bad_key">ওই API কীতে ফাঁকা জায়গা বা অস্বাভাবিক অক্ষর আছে। আবার কপি করুন।</string>
     <string name="missing_key">আগে আপনার API কী পেস্ট করুন।</string>
@@ -119,7 +119,7 @@
     <string name="stop_session">Joyride বন্ধ করুন</string>
     <string name="session_active">Joyride সক্রিয় আছে</string>
     <string name="sign_in_channel">সাইন-ইন</string>
-    <string name="signing_in">ChatGPT-তে সাইন ইন হচ্ছে…</string>
+    <string name="signing_in">লগইন হচ্ছে…</string>
     <string name="return_to_finish">সাইন ইন শেষ করতে Joyride-এ ফিরে যান। এই ট্যাবটি বন্ধ করতে পারেন।</string>
     <string name="login_cancelled">সাইন ইন সম্পূর্ণ হয়নি। আবার চেষ্টা করতে Joyride-এ ফিরে যান।</string>
     <string name="pill_timeout">সেশনের সর্বোচ্চ সময় শেষ</string>

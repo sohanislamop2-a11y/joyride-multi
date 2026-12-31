@@ -50,8 +50,8 @@ internal object RoutineCommands {
 
     private val verbKind: Map<String, Kind> = buildMap {
         listOf(
-            "shikhao", "shekhao", "shikhaw", "shikha", "shekha", "shikhte", "shikhbo",
-            "teach", "record", "শেখাও", "শিখাও", "শেখা", "শিখতে", "শিখবো", "রেকর্ড",
+            "shikhao", "shekhao", "shikho", "shekho", "shikhaw", "shikha", "shekha", "shikhte", "shikhbo",
+            "teach", "record", "শেখাও", "শেখো", "শিখো", "শিখাও", "শেখা", "শিখতে", "শিখবো", "রেকর্ড",
         ).forEach { put(it, Kind.TEACH) }
         listOf("save", "rakho", "সেভ", "রাখো", "সংরক্ষণ").forEach { put(it, Kind.SAVE) }
         listOf("cancel", "batil", "বাতিল", "ক্যানসেল", "ক্যান্সেল").forEach { put(it, Kind.CANCEL) }

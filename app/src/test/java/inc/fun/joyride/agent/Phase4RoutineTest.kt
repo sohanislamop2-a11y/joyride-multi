@@ -87,7 +87,7 @@ class Phase4RoutineTest {
             assertTrue("$input -> $command", command is RoutineCommand.StartTeach)
             assertTrue(
                 "$input name=${(command as RoutineCommand.StartTeach).name}",
-                command.name.isNullOrBlank(),
+                (command as RoutineCommand.StartTeach).name.isNullOrBlank(),
             )
         }
     }
@@ -106,7 +106,7 @@ class Phase4RoutineTest {
             assertTrue("$input -> $command", command is RoutineCommand.SaveTeach)
             assertTrue(
                 "$input name=${(command as RoutineCommand.SaveTeach).name}",
-                command.name.isNullOrBlank(),
+                (command as RoutineCommand.SaveTeach).name.isNullOrBlank(),
             )
         }
     }

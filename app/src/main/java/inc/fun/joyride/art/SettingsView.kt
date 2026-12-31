@@ -187,7 +187,7 @@ internal class SettingsView(context: Context, private val llm: LlmSettings, priv
             return
         }
         for (p in order) {
-            val model = if (p == LlmProvider.CHATGPT) "ChatGPT Skydive" else llm.model(p)
+            val model = if (p == LlmProvider.CHATGPT) "Gemini" else llm.model(p)
             val cap = joy.capability(p.id, model)
             val isVision = if (cap == "auto") llm.vision(p) else cap == "vision"
             val row = LinearLayout(context).apply {

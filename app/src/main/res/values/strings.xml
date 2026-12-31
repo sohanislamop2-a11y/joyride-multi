@@ -1,7 +1,7 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name" translatable="false">Joyride Multi</string>
     <string name="skydive_access_title">Skydive isn\'t available on your account</string>
-    <string name="skydive_access_detail">Skydive is available with ChatGPT Pro in supported regions outside the EU, Switzerland and the UK. <a href="https://openai.com/index/meet-skydive/">Learn&#160;more</a></string>
+    <string name="skydive_access_detail">Gemini diye cholbe. API key app-er bhitore bosan.</string>
     <string name="switch_account">Switch account or workspace</string>
     <string name="controls_name">Joyride Multi Controls</string>
     <string name="controls_wait">Connecting to Joyride Multi Controls…</string>
@@ -72,7 +72,7 @@
     <string name="save_and_test">Test and save</string>
     <string name="save_anyway">Save anyway</string>
     <string name="testing">Testing…</string>
-    <string name="use_chatgpt">Use ChatGPT</string>
+    <string name="use_chatgpt">Gemini bebohar korun</string>
     <string name="bad_address">Enter a full https:// address. Plain http:// only works on your own network.</string>
     <string name="bad_key">That API key contains spaces or unusual characters. Copy it again.</string>
     <string name="missing_key">Paste your API key first.</string>
@@ -119,7 +119,7 @@
     <string name="stop_session">Stop Joyride</string>
     <string name="session_active">Joyride is active</string>
     <string name="sign_in_channel">Sign-in</string>
-    <string name="signing_in">Signing in to ChatGPT…</string>
+    <string name="signing_in">Login hocche…</string>
     <string name="return_to_finish">Return to Joyride to finish signing in. You can close this tab.</string>
     <string name="login_cancelled">Sign-in didn’t complete. Return to Joyride to try again.</string>
     <string name="pill_timeout">Max session length hit</string>

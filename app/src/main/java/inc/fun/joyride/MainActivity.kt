@@ -36,6 +36,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import java.net.UnknownHostException
+import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
@@ -51,7 +53,7 @@ class MainActivity : ComponentActivity() {
     private val authTab = AuthTabIntent.registerActivityResultLauncher(this) { result ->
         if (result.resultCode == AuthTabIntent.RESULT_CANCELED) cancelCallback?.invoke()
     }
-    private enum class Page { WELCOME, SIGN_IN, PROVIDER, ACCESS, HOME, SETTINGS, ENGINE, TOOLS }
+    private enum class Page { WELCOME, LOGIN, SIGN_IN, PROVIDER, ACCESS, HOME, SETTINGS, ENGINE, TOOLS }
     private val login by lazy { ChatLogin(applicationContext) }
     private val llm by lazy { LlmSettings(applicationContext) }
     private val geminiReady get() = llm.isSetUp(LlmProvider.GEMINI)
@@ -61,6 +63,25 @@ class MainActivity : ComponentActivity() {
     private val usesChatGpt get() = llm.provider == LlmProvider.CHATGPT && !geminiReady
     private val ready get() = if (llm.provider == LlmProvider.CHATGPT) geminiReady else llm.ready
     private val setup by lazy { getSharedPreferences("setup", MODE_PRIVATE) }
+    // Local account + trial. Only a salted PIN hash is stored, never the PIN itself.
+    private val account by lazy { getSharedPreferences("account_local", MODE_PRIVATE) }
+    private val loggedIn get() = account.getBoolean("logged_in", false) &&
+        !account.getString("email", null).isNullOrEmpty()
+    private val trialRemainingMs: Long get() {
+        val started = account.getLong("trial_started_at", 0L)
+        if (started <= 0L) return 0L
+        return (TRIAL_MS - (System.currentTimeMillis() - started)).coerceIn(0L, TRIAL_MS)
+    }
+    private val trialActive get() = trialRemainingMs > 0L
+    private val trialExpired get() = !trialActive &&
+        (account.getBoolean("trial_used", false) || account.getLong("trial_started_at", 0L) > 0L)
+    private val authorized get() = loggedIn || trialActive
+    // Gemini key ready thakle provider screen skip: soja ACCESS/HOME.
+    private val afterAuthPage get() = when {
+        !ready -> Page.PROVIDER
+        setup.getBoolean("finished", false) -> Page.HOME
+        else -> Page.ACCESS
+    }
     private val live get() = SkydiveForeground.active != null
     private val connected get() = SkydiveWindows.instance != null
     private val controls by lazy { ComponentName(this, SkydiveWindows::class.java) }
@@ -106,7 +127,8 @@ class MainActivity : ComponentActivity() {
         setContentView(container)
         onBackPressedDispatcher.addCallback(this, back)
         unwrapped = state?.getBoolean("unwrapped") == true
-        awaitingLogin = state?.getBoolean("awaitingLogin") ?: signing
+        // Legacy external sign-in no longer gates the app; local LOGIN does.
+        awaitingLogin = false
         accessStep = state?.getString("accessStep")?.let(AccessStep::valueOf) ?: AccessStep.INTRO
         pendingStart = state?.getBoolean("pendingStart") == true
         pendingTask = state?.getString("pendingTask").orEmpty()
@@ -116,11 +138,13 @@ class MainActivity : ComponentActivity() {
         val saved = state?.getString("page")?.let(Page::valueOf)
         show(when {
             live -> Page.HOME
-            saved != null -> saved
             !setup.getBoolean("welcomed", false) -> Page.WELCOME
-            !ready -> Page.PROVIDER
-            !setup.getBoolean("finished", false) -> Page.ACCESS
-            else -> Page.HOME
+            // Not logged in and no active trial (incl. trial expired): LOGIN first.
+            !authorized -> Page.LOGIN
+            // Restore an in-progress screen, but never the welcome/login/legacy pages.
+            saved != null && saved != Page.WELCOME && saved != Page.LOGIN &&
+                saved != Page.SIGN_IN -> saved
+            else -> afterAuthPage
         })
     }
 
@@ -137,21 +161,32 @@ class MainActivity : ComponentActivity() {
         out.putLong("controlsDeadline", controlsWait.deadline)
     }
 
-    private fun show(next: Page, rebuild: Boolean = false) {
+    private fun show(requested: Page, rebuild: Boolean = false) {
+        // Legacy SIGN_IN has no screen of its own any more: it lands on local LOGIN.
+        val next = if (requested == Page.SIGN_IN) Page.LOGIN else requested
         if (::page.isInitialized && page == next && !rebuild) return
         offerWidget = false
         page = next
         val intro = (current as? WelcomeView)?.takeIf {
-            next == Page.PROVIDER && it.width > 0 && ValueAnimator.areAnimatorsEnabled()
+            (next == Page.LOGIN || next == Page.PROVIDER) && it.width > 0 &&
+                ValueAnimator.areAnimatorsEnabled()
         }
         if (intro == null) pages.removeAllViews()
         val screen = when (next) {
             Page.WELCOME -> WelcomeView(this, unwrapped) {
                 unwrapped = true
                 setup.edit().putBoolean("welcomed", true).apply()
-                show(Page.PROVIDER)
+                show(if (authorized) afterAuthPage else Page.LOGIN)
             }
-            // Legacy page only: it now points at the Gemini key screen, never ChatGPT sign-in.
+            Page.LOGIN -> LoginView(this, loginActions).apply {
+                when {
+                    !loggedIn && trialExpired ->
+                        showTrial("৩০ মিনিটের ট্রায়াল শেষ, লগইন করুন।")
+                    trialActive -> showTrial(
+                        "ট্রায়াল চলছে — আর ${(trialRemainingMs + 59_999L) / 60_000L} মিনিট বাকি।")
+                }
+            }
+            // Unreachable (redirected above); kept so the when stays exhaustive.
             Page.SIGN_IN -> SetupView(this, false, ::goBack, ::chooseProvider, ::chooseProvider)
             Page.PROVIDER -> ProviderView(this, llm, providerActions)
             Page.ACCESS -> SetupView(this, true, ::goBack, ::enableAccess, ::skip)
@@ -183,15 +218,19 @@ class MainActivity : ComponentActivity() {
                 .withEndAction { pages.removeView(intro) }.start()
         }
         container.scrollTo(0, 0)
-        back.isEnabled = next == Page.SIGN_IN || next == Page.PROVIDER || next == Page.ACCESS ||
+        back.isEnabled = next == Page.LOGIN || next == Page.SIGN_IN || next == Page.PROVIDER || next == Page.ACCESS ||
             next == Page.SETTINGS || next == Page.ENGINE || next == Page.TOOLS
         refresh()
     }
 
     private fun goBack() {
         when (page) {
-            Page.SIGN_IN -> { unwrapped = true; show(Page.WELCOME) }
-            Page.PROVIDER -> show(if (ready && setup.getBoolean("finished", false)) Page.HOME else Page.WELCOME)
+            Page.LOGIN, Page.SIGN_IN -> { unwrapped = true; show(Page.WELCOME) }
+            Page.PROVIDER -> show(when {
+                ready -> afterAuthPage
+                authorized -> Page.LOGIN
+                else -> Page.WELCOME
+            })
             Page.SETTINGS -> show(Page.HOME)
             Page.ENGINE, Page.TOOLS -> show(Page.SETTINGS)
             Page.ACCESS -> {
@@ -210,6 +249,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun refresh() {
+        // Trial expiry (or never authorized): back to LOGIN, with the trial message
+        // shown there. A live session is not interrupted; the next refresh gates it.
+        if (::page.isInitialized && page != Page.WELCOME && page != Page.LOGIN &&
+            !live && !authorized) {
+            pendingStart = false
+            controlsWait.deadline = 0L
+            return show(Page.LOGIN)
+        }
         if (page == Page.HOME && denialPending && !live) {
             denialPending = false
             SoundFx.error(this)
@@ -220,11 +267,6 @@ class MainActivity : ComponentActivity() {
             awaitingLogin = false
             signInError = null
             offerWidget = false
-        }
-        if (page == Page.SIGN_IN && awaitingLogin && login.signedIn) {
-            awaitingLogin = false
-            llm.provider = LlmProvider.CHATGPT
-            return show(Page.ACCESS)
         }
         if ((page == Page.ACCESS || page == Page.HOME) && !ready && !live) {
             pendingStart = false
@@ -282,6 +324,77 @@ class MainActivity : ComponentActivity() {
             }
             is EngineView -> view.refresh()
             is ToolsView -> view.refresh()
+        }
+    }
+
+    private fun pinHash(salt: String, pin: String): String =
+        MessageDigest.getInstance("SHA-256").digest((salt + pin).toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+    private fun loginFailed(message: String) {
+        SoundFx.error(this)
+        (current as? LoginView)?.showError(message)
+    }
+
+    private fun authSucceeded() {
+        SoundFx.success(this)
+        accessDenied = false
+        show(afterAuthPage)
+    }
+
+    private val loginActions = object : LoginView.Actions {
+        override fun createAccount(email: String, pin: String) {
+            val clean = email.trim().lowercase(Locale.ROOT)
+            if (clean.isEmpty() || pin.isEmpty())
+                return loginFailed("ইমেইল আর PIN দুটোই দিন।")
+            if (!account.getString("email", null).isNullOrEmpty())
+                return loginFailed("অ্যাকাউন্ট আছে, লগইন করুন।")
+            val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+                .joinToString("") { "%02x".format(it) }
+            account.edit()
+                .putString("email", clean)
+                .putString("salt", salt)
+                .putString("hash", pinHash(salt, pin))
+                .putBoolean("logged_in", true)
+                .apply()
+            authSucceeded()
+        }
+
+        override fun login(email: String, pin: String) {
+            val storedEmail = account.getString("email", null)
+            if (storedEmail.isNullOrEmpty())
+                return loginFailed("অ্যাকাউন্ট নেই — আগে নতুন অ্যাকাউন্ট বানান।")
+            val salt = account.getString("salt", null).orEmpty()
+            val storedHash = account.getString("hash", null).orEmpty()
+            val matches = email.trim().lowercase(Locale.ROOT) == storedEmail &&
+                MessageDigest.isEqual(
+                    pinHash(salt, pin).toByteArray(Charsets.UTF_8),
+                    storedHash.toByteArray(Charsets.UTF_8))
+            if (!matches)
+                return loginFailed("ইমেইল বা PIN মিলছে না — আবার চেষ্টা করুন।")
+            account.edit().putBoolean("logged_in", true).apply()
+            authSucceeded()
+        }
+
+        override fun startTrial() {
+            when {
+                // Already running: keep the original start, remaining time stands.
+                trialActive -> authSucceeded()
+                trialExpired -> {
+                    SoundFx.error(this@MainActivity)
+                    (current as? LoginView)?.apply {
+                        showError("৩০ মিনিটের ট্রায়াল শেষ — লগইন করুন।")
+                        showTrial("৩০ মিনিটের ট্রায়াল শেষ, লগইন করুন।")
+                    }
+                }
+                else -> {
+                    account.edit()
+                        .putLong("trial_started_at", System.currentTimeMillis())
+                        .putBoolean("trial_used", true)
+                        .apply()
+                    authSucceeded()
+                }
+            }
         }
     }
 
@@ -390,10 +503,9 @@ class MainActivity : ComponentActivity() {
         override fun open(url: String) = browse(Uri.parse(url))
 
         override fun useChatGpt() {
-            llm.provider = LlmProvider.CHATGPT
-            if (login.signedIn) return proceed()
-            show(Page.SIGN_IN)
-            signIn()
+            // No external sign-in screen: Gemini key screen is the only route.
+            llm.provider = LlmProvider.GEMINI
+            show(Page.PROVIDER, rebuild = true)
         }
 
         override fun test(config: LlmConfig, done: (String?) -> Unit) {
@@ -584,10 +696,6 @@ class MainActivity : ComponentActivity() {
             chooseProvider()
             true
         }
-        if (!accessDenied && usesChatGpt) options.menu.add(R.string.switch_account).setOnMenuItemClickListener {
-            signIn()
-            true
-        }
         options.menu.add(if (usesChatGpt) R.string.sign_out else R.string.remove_key).setOnMenuItemClickListener {
             accessDenied = false
             awaitingLogin = false
@@ -633,6 +741,7 @@ class MainActivity : ComponentActivity() {
     /** An empty task is a voice session. Local MiniBot commands resolve first off main. */
     private fun startTask(task: String) {
         if (page != Page.HOME || accessDenied || signing || live || pendingStart) return
+        if (!authorized) return show(Page.LOGIN)
         if (task.isNotEmpty()) {
             MiniBotBridge.localReplyAsync(task) { reply ->
                 if (reply != null && !isFinishing) {
@@ -762,6 +871,7 @@ class MainActivity : ComponentActivity() {
             return enabled?.split(':')?.any { ComponentName.unflattenFromString(it) == service } == true
         }
 
+        private const val TRIAL_MS = 1_800_000L // 30 minutes
         private const val MICROPHONE = 1
         private const val SCREEN = 2
         private const val LOCAL_NETWORK = 3
