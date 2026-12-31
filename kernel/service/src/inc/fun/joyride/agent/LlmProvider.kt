@@ -16,7 +16,7 @@ internal enum class LlmProvider(
     // Boss's own server holds the AI keys; the app only sends a pairing token (see LlmSettings).
     // baseUrl is the full primary endpoint, not a prefix: requests POST straight to it.
     BRO_BACKEND("bro_backend", "Bro Backend (AI key সার্ভারে)", Wire.BACKEND,
-        "https://your0ai1is2here.base44.app/functions/broAi", "fast", null),
+        "https://bro-ai.brokotha.workers.dev/", "fast", null),
     CHATGPT("chatgpt", "ChatGPT Skydive (Pro sign-in)", Wire.SKYDIVE, "", "", null),
     ANTHROPIC("anthropic", "Claude (Anthropic)", Wire.ANTHROPIC, "https://api.anthropic.com/v1",
         "claude-sonnet-5-6", "https://platform.claude.com/settings/keys", 8192),

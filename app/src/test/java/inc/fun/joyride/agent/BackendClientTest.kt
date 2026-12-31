@@ -36,7 +36,7 @@ class BackendClientTest {
         val http = Fake(HttpReply(200, """{"text":"hi","provider":"base44"}"""))
         assertEquals("hi", backend(http).complete("sys", screen))
         val call = http.calls.single()
-        assertEquals("https://your0ai1is2here.base44.app/functions/broAi", call.url)
+        assertEquals("https://bro-ai.brokotha.workers.dev/", call.url)
         assertEquals("Bearer pair-1", call.headers["Authorization"])
         val body = JSONObject(call.body!!)
         assertEquals("now", body.getString("task"))
