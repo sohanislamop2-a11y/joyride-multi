@@ -158,7 +158,7 @@ class MainActivity : Activity() {
         root.addView(fish)
 
         root.addView(TextView(this).apply {
-            text = "ব্রো কথা"
+            text = "Voxa"
             textSize = 34f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
@@ -212,7 +212,7 @@ class MainActivity : Activity() {
             try {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             } catch (e: Exception) {
-                setStatus("Settings খুলতে পারলাম না। ফোনের Settings → Accessibility থেকে BroKotha চালু করো।")
+                setStatus("Settings খুলতে পারলাম না। ফোনের Settings → Accessibility থেকে Voxa চালু করো।")
             }
         })
 

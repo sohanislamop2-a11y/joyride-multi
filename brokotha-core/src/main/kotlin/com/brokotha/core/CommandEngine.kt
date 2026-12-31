@@ -314,7 +314,7 @@ class CommandEngine(
     private companion object {
         const val ROUTINE_FILE_NAME = "brokotha-routines.txt"
         const val ACCESSIBILITY_MESSAGE =
-            "Accessibility on koro — সেটিংসে গিয়ে BroKotha Accessibility " +
+            "Accessibility on koro — সেটিংসে গিয়ে Voxa Accessibility " +
                 "সার্ভিসটা চালু করুন, তারপর আবার বলুন।"
 
         // Parser-e nei bole execute()-e age dhora hoy (Bangla + Roman).
