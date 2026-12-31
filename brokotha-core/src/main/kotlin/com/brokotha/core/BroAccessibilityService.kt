@@ -1,7 +1,7 @@
 package com.brokotha.core
 
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.AccessibilityService.GestureDescription
+import android.accessibilityservice.GestureDescription
 import android.accessibilityservice.AccessibilityService.GestureResultCallback
 import android.graphics.Path
 import android.graphics.Rect
@@ -114,7 +114,7 @@ class BroAccessibilityService : AccessibilityService() {
         if (node.isPassword) return false       // পাসওয়ার্ডে টেক্সট লেখা নিষেধ
         if (!node.isEditable) return false       // শুধু ইডিটেবল নোডে লেখা যায়
         val args = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARG_TEXT, text)
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
         return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }

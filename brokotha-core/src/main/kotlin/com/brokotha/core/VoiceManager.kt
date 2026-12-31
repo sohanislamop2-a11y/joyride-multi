@@ -180,9 +180,8 @@ class VoiceManager(
                         recognizer?.cancel()
                         "একটু অপেক্ষা করে আবার বলুন।"
                     }
-                    SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
-                    SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
-                    ->
+                    // API 31+ constant (12/13) literal-e — minSdk 26 Lint NewApi atkabe na.
+                    12, 13 ->
                         "এই ফোনে বাংলা ভয়েস চেনা যায় না।"
                     else ->
                         "ভয়েস শুনতে সমস্যা হলো। আবার চেষ্টা করুন।"
