@@ -243,10 +243,16 @@ internal class LlmClient(
                 if (!again || attempt >= retries || (wait != null && wait > MAX_WAIT_MS)) throw error
                 wait ?: (1000L shl attempt)
             } catch (e: LlmException) { throw e }
-            catch (_: UnknownHostException) { throw LlmException("Couldn't reach ${provider.label}. Check your connection.", failure = Failure.NETWORK) }
-            catch (_: SocketTimeoutException) { throw LlmException("${provider.label} took too long to answer.", failure = Failure.NETWORK) }
+            catch (_: UnknownHostException) { throw LlmException(
+                if (provider.wire == Wire.BACKEND) "বস, সার্ভারে পৌঁছাতে পারছি না। ইন্টারনেট ঠিক আছে কিনা দেখুন, লোকাল কমান্ড আর রুটিন চলবে।"
+                else "Couldn't reach ${provider.label}. Check your connection.", failure = Failure.NETWORK) }
+            catch (_: SocketTimeoutException) { throw LlmException(
+                if (provider.wire == Wire.BACKEND) "বস, সার্ভার উত্তর দিতে দেরি করছে। একটু পর আবার চেষ্টা করুন, লোকাল কমান্ড আর রুটিন চলবে।"
+                else "${provider.label} took too long to answer.", failure = Failure.NETWORK) }
             catch (e: IOException) {
-                if (attempt >= minOf(1, retries)) throw LlmException("Lost the connection to ${provider.label}.", failure = Failure.NETWORK)
+                if (attempt >= minOf(1, retries)) throw LlmException(
+                    if (provider.wire == Wire.BACKEND) "বস, সার্ভারের সঙ্গে যোগাযোগ ছিন্ন হয়েছে। একটু পর আবার চেষ্টা করুন, লোকাল কমান্ড আর রুটিন চলবে।"
+                    else "Lost the connection to ${provider.label}.", failure = Failure.NETWORK)
                 500L
             }
             attempt++
@@ -268,14 +274,21 @@ internal class LlmClient(
                 "Pairing token মিলছে না। সেটিংসে ঠিক token বসান।" else "$name rejected the API key."
             402 -> "$name says there isn't enough credit."
             403 -> "$name refused access."
-            404 -> "$name couldn't find the model \"${config.model}\" or the address."
+            404 -> if (provider.wire == Wire.BACKEND)
+                "বস, সার্ভারে Bro Backend এখনো চালু হয়নি (HTTP 404)। লোকাল কমান্ড আর রুটিন চলবে।"
+                else "$name couldn't find the model \"${config.model}\" or the address."
             413 -> "The screen was too large for $name."
             429 -> "$name's rate or usage limit was reached."
             in 300..399 -> "The address redirects elsewhere. Enter the final address."
-            in 500..599 -> "$name is having trouble (HTTP ${reply.status})."
+            in 500..599 -> if (provider.wire == Wire.BACKEND)
+                "বস, সার্ভারের AI এখন পাওয়া যাচ্ছে না (HTTP ${reply.status})। একটু পর আবার চেষ্টা করুন, লোকাল কমান্ড আর রুটিন চলবে।"
+                else "$name is having trouble (HTTP ${reply.status})."
             else -> "$name returned HTTP ${reply.status}."
         }
-        return if (detail.isEmpty()) lead else "$lead $detail"
+        // A backend 404 comes from the hosting platform, in English; the Bangla lead
+        // already says it. Other backend details are the server's own Bangla reason.
+        return if (detail.isEmpty() || (provider.wire == Wire.BACKEND && reply.status == 404)) lead
+            else "$lead $detail"
     }
 
     // Services nest the reason differently: {"error":{"message"}}, [{"error":...}], {"error":"..."}, {"message"}.

@@ -1,0 +1,7 @@
+# Bro AI backend — Cloudflare Worker config.
+# Secret ekhane na: dashboard-e Variables and Secrets hisebe bosate hobe
+# (GEMINI_KEY_1, GEMINI_KEY_2, GEMINI_KEY_3, DEVICE_TOKEN; optional GEMINI_MODEL).
+name = "bro-ai"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+workers_dev = true

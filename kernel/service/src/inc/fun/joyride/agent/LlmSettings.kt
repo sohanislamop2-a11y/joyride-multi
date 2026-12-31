@@ -200,7 +200,11 @@ internal class LlmSettings(private val context: Context) : RestBook {
         else -> hasKey(provider)
     }
 
-    val ready get() = isSetUp(provider)
+    // A Bro Backend session always starts, token or not: local commands and routines
+    // need no server, and a missing token surfaces as its Bangla message only when an
+    // AI task is actually asked (LlmClient.backendComplete). Gating the session on the
+    // token would block the local commands too.
+    val ready get() = provider == LlmProvider.BRO_BACKEND || isSetUp(provider)
 
     /**
      * The AIs to use, in order, or null for ChatGPT's own Skydive. The Bro Backend leads
