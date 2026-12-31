@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ব্রোকথা</string>
+    <string name="accessibility_service_description">ব্রোকথা আপনার কথামতো ফোন চালাতে স্ক্রিনের লেখা পড়ে এবং ট্যাপ ও সোয়াইপ করে।</string>
+</resources>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dark, no-action-bar theme built only on platform Material attributes,
+     so the app needs no AndroidX/AppCompat dependency. -->
+<resources>
+    <style name="Theme.BroKotha" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#121212</item>
+        <item name="android:colorBackground">#121212</item>
+        <item name="android:textColorPrimary">#F5F5F5</item>
+        <item name="android:textColorSecondary">#BDBDBD</item>
+        <item name="android:colorAccent">#4FC3F7</item>
+        <item name="android:statusBarColor">#121212</item>
+        <item name="android:navigationBarColor">#121212</item>
+    </style>
+</resources>

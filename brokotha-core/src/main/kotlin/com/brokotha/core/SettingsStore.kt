@@ -1,0 +1,122 @@
+package com.brokotha.core
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+// BroKotha settings: server-er thikana (endpoint) ar device token.
+// Endpoint sadharon SharedPreferences-e thake. Token kokhonoi plain thake na:
+// AndroidKeyStore-er AES-GCM chaabi diye encrypt kore rakha hoy, chaabi
+// phone-er baire jay na. Token log-eo kokhono lekha hoy na.
+// Clean-room: nijer design, karo code copy na.
+
+/**
+ * Endpoint ar device token rakhar jayga.
+ *
+ * [endpoint] default Cloudflare Worker-er thikana (deploy hoiche
+ * 2026-12-31); user settings theke bodlate parbe. Secret/token code-e nai.
+ *
+ * [deviceToken] porle decrypt kore dey, likhle encrypt kore rakhe.
+ * Khali string likhle token muche jay. Decrypt na hole (chaabi bodle gele
+ * ba data noshto hole) khali "" ferot ashe — app crash korbe na, borong
+ * "token set kora hoy ni" bole thambe.
+ */
+class SettingsStore(context: Context) {
+
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    /** Server-er thikana. Default Cloudflare Worker, settings-e bodlano jay. */
+    var endpoint: String
+        get() = prefs.getString(KEY_ENDPOINT, DEFAULT_ENDPOINT) ?: DEFAULT_ENDPOINT
+        set(value) {
+            prefs.edit().putString(KEY_ENDPOINT, value.trim()).apply()
+        }
+
+    /** Device token. Prefs-e shudhu encrypted rup thake, plain na. */
+    var deviceToken: String
+        get() {
+            val stored = prefs.getString(KEY_TOKEN_ENC, null) ?: return ""
+            return try {
+                decrypt(stored)
+            } catch (e: Exception) {
+                // Chaabi hariye gele ba data noshto hole purono token ar
+                // ferot ana jabe na. Khali ferot dao, user abar bosabe.
+                ""
+            }
+        }
+        set(value) {
+            val token = value.trim()
+            if (token.isEmpty()) {
+                prefs.edit().remove(KEY_TOKEN_ENC).apply()
+                return
+            }
+            // Encrypt na hole plain rekhe deya jabe na — bhul janiye dao.
+            val encrypted = try {
+                encrypt(token)
+            } catch (e: Exception) {
+                throw IllegalStateException("টোকেন নিরাপদে রাখা যায়নি। আবার চেষ্টা করুন।", e)
+            }
+            prefs.edit().putString(KEY_TOKEN_ENC, encrypted).apply()
+        }
+
+    // --- AES-GCM encrypt/decrypt, chaabi AndroidKeyStore-e ---
+
+    private fun encrypt(plain: String): String {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        val iv = cipher.iv
+        val cipherText = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+        // IV gopon na, cipherText-er age bosiye ekshathe rakhi.
+        val combined = iv + cipherText
+        return Base64.encodeToString(combined, Base64.NO_WRAP)
+    }
+
+    private fun decrypt(stored: String): String {
+        val combined = Base64.decode(stored, Base64.NO_WRAP)
+        require(combined.size > IV_BYTES) { "stored token too short" }
+        val iv = combined.copyOfRange(0, IV_BYTES)
+        val cipherText = combined.copyOfRange(IV_BYTES, combined.size)
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+        return String(cipher.doFinal(cipherText), Charsets.UTF_8)
+    }
+
+    /** KeyStore-e chaabi thakle nao, na thakle notun banao. */
+    private fun secretKey(): SecretKey {
+        val keyStore = KeyStore.getInstance(ANDROID_KEY_STORE).apply { load(null) }
+        (keyStore.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let {
+            return it.secretKey
+        }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEY_STORE)
+        val spec = KeyGenParameterSpec.Builder(
+            KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        generator.init(spec)
+        return generator.generateKey()
+    }
+
+    private companion object {
+        const val PREFS_NAME = "brokotha_settings"
+        const val KEY_ENDPOINT = "endpoint"
+        const val DEFAULT_ENDPOINT = "https://bro-ai.brokotha.workers.dev/"
+        const val KEY_TOKEN_ENC = "device_token_enc"
+        const val KEY_ALIAS = "brokotha_device_token_key"
+        const val ANDROID_KEY_STORE = "AndroidKeyStore"
+        const val TRANSFORMATION = "AES/GCM/NoPadding"
+        const val IV_BYTES = 12 // GCM-er sadharon IV doirgho
+        const val GCM_TAG_BITS = 128
+    }
+}
