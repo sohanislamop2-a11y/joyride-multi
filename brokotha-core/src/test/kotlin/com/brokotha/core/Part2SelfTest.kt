@@ -389,6 +389,136 @@ object Part2SelfTest {
             )
         }
 
+        // ================= AgentLoop fail recovery / safety =================
+
+        // Runner ekbar fail, tarpor sofol — decider onno poth peye DONE.
+        run {
+            var calls = 0
+            val runner = object : ActionRunner {
+                override fun run(action: CoreAction): Boolean = ++calls >= 2
+            }
+            var reads = 0
+            val screen = object : ScreenSource {
+                override fun read(): ScreenNode = ScreenNode(text = "Screen ${reads++}")
+            }
+            val loop = AgentLoop(
+                screen = screen,
+                runner = runner,
+                decider = queueDecider(
+                    CoreAction.Tap(100, 40, "YouTube"),
+                    CoreAction.Tap(100, 40, "YouTube"),
+                    CoreAction.Stop("done"),
+                ),
+            )
+            val result = loop.run("youtube kholo")
+            check(
+                "loop fail recovery done",
+                result.outcome == LoopOutcome.DONE && calls == 2 &&
+                    result.history.any { "হলো না" in it },
+            )
+        }
+
+        // Porpor fail hole RUN_FAILED, crash na, ghure ghure cholbe na.
+        run {
+            var calls = 0
+            val runner = object : ActionRunner {
+                override fun run(action: CoreAction): Boolean {
+                    calls++
+                    throw RuntimeException("runner bhenge geche")
+                }
+            }
+            val loop = AgentLoop(
+                screen = fixedScreen(homeScreen),
+                runner = runner,
+                decider = alwaysDecider(CoreAction.Tap(100, 40, "YouTube")),
+            )
+            val result = loop.run("youtube kholo")
+            check(
+                "loop run failed limit",
+                result.outcome == LoopOutcome.RUN_FAILED && calls == 2,
+            )
+        }
+
+        // Decider exception dile RUN_FAILED, screen exception dile NO_SCREEN.
+        run {
+            val runner = FakeRunner()
+            val badDecider = object : DecisionMaker {
+                override fun decide(
+                    task: String,
+                    summary: String,
+                    history: List<String>,
+                ): CoreAction = throw RuntimeException("server nai")
+            }
+            val r1 = AgentLoop(fixedScreen(homeScreen), runner, badDecider).run("kaj")
+            val badScreen = object : ScreenSource {
+                override fun read(): ScreenNode = throw RuntimeException("screen nai")
+            }
+            val r2 = AgentLoop(
+                badScreen, runner, alwaysDecider(CoreAction.Back),
+            ).run("kaj")
+            check(
+                "loop exception outcomes",
+                r1.outcome == LoopOutcome.RUN_FAILED &&
+                    r2.outcome == LoopOutcome.NO_SCREEN && runner.ran.isEmpty(),
+            )
+        }
+
+        // Atkano password-er asol lekha message/history-te fash hobe na.
+        run {
+            val runner = FakeRunner()
+            val loop = AgentLoop(
+                screen = fixedScreen(homeScreen),
+                runner = runner,
+                decider = alwaysDecider(CoreAction.TypeText("gopon1234", "Password")),
+                confirmer = confirmer(true),
+            )
+            val result = loop.run("password lekho")
+            check(
+                "loop secret not leaked",
+                result.outcome == LoopOutcome.BLOCKED &&
+                    "gopon1234" !in result.messageBangla &&
+                    result.history.none { "gopon1234" in it },
+            )
+        }
+
+        // Sadharon TypeText cholleo history-te asol lekha jabe na.
+        run {
+            val runner = FakeRunner()
+            var reads = 0
+            val screen = object : ScreenSource {
+                override fun read(): ScreenNode = ScreenNode(text = "Screen ${reads++}")
+            }
+            val loop = AgentLoop(
+                screen = screen,
+                runner = runner,
+                decider = queueDecider(
+                    CoreAction.TypeText("amar chithi", "Note"),
+                    CoreAction.Stop("done"),
+                ),
+            )
+            val result = loop.run("chithi lekho")
+            check(
+                "loop typed text not in history",
+                result.outcome == LoopOutcome.DONE &&
+                    result.history.none { "amar chithi" in it },
+            )
+        }
+
+        // Noshto routine file: bhul alarm somoy load hobe na, volume clamp.
+        run {
+            val badAlarm = "BROKOTHA-ROUTINE-V2\nR\tx\t1\nS\t0\t\tALARM\t25\t70\t0\t\n"
+            val alarmFailed = runCatching {
+                RoutineStore.deserialize(badAlarm)
+            }.isFailure
+            val loud = "BROKOTHA-ROUTINE-V2\nR\tx\t1\nS\t0\t\tVOLUME\tSET\t150\n"
+            val volume = RoutineStore.deserialize(loud).get("x")
+                ?.steps?.firstOrNull()?.action as? CoreAction.Volume
+            check(
+                "deserialize alarm reject volume clamp",
+                alarmFailed && volume?.percent == 100,
+            )
+        }
+
         println("PART2 MOT PASS: $pass")
     }
 }

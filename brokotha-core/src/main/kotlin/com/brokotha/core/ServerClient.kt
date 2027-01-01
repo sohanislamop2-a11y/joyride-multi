@@ -42,6 +42,47 @@ import java.net.UnknownHostException
 /** Cloud register/login-er fol. [message] user-ke dekhanor moto Bangla. */
 data class CloudAuthResult(val success: Boolean, val message: String)
 
+/**
+ * Server uttor-er pure sidhanto — Android/network charai test kora jay
+ * (OfflineVoiceSelfTest-er ServerPolicy ongsho).
+ */
+internal object ServerPolicy {
+
+    /** Ekbar abar try korar moto samoyik server bhul kina (502/503/504). */
+    fun isTransientHttp(code: Int): Boolean = code == 502 || code == 503 || code == 504
+
+    /** Server Bangla bhul na dile HTTP code onujayi Bangla karon. */
+    fun httpErrorBangla(code: Int): String = when {
+        code == 400 -> "সার্ভার অনুরোধটা বুঝতে পারেনি। আবার চেষ্টা করুন।"
+        code == 403 -> "সার্ভার এই অনুরোধটা নিচ্ছে না। একটু পরে আবার চেষ্টা করুন।"
+        code == 404 -> "সার্ভারের ঠিকানাটা ঠিক মনে হচ্ছে না। সেটিংসে ঠিকানাটা দেখুন।"
+        code == 429 -> "এখন অনেক বেশি অনুরোধ যাচ্ছে। একটু পরে আবার চেষ্টা করুন।"
+        code in 500..599 -> "সার্ভারে সমস্যা হচ্ছে। একটু পরে আবার চেষ্টা করুন।"
+        else -> "সার্ভার থেকে উত্তর পাইনি (কোড $code)। একটু পরে আবার চেষ্টা করুন।"
+    }
+
+    /**
+     * Cloud token-er meyad (epoch ms). Age ISO [expiresAtIso], na hole
+     * [expiresInSeconds] diye hisab. Dutoi na thakle/baatil hole null —
+     * andaje 30 din dhore neya hoy na, caller sotty kotha bolbe.
+     */
+    fun expiryMs(expiresAtIso: String, expiresInSeconds: Long, nowMs: Long): Long? {
+        val iso = expiresAtIso.trim()
+        if (iso.isNotEmpty()) {
+            try {
+                return java.time.Instant.parse(iso).toEpochMilli()
+            } catch (e: Exception) {
+                // ISO na hole niche expiresIn diye try hobe.
+            }
+        }
+        return if (expiresInSeconds > 0L) nowMs + expiresInSeconds * 1000L else null
+    }
+
+    /** Server-er lekhar vitore token chole ele muche dao. */
+    fun cleanToken(text: String, token: String): String =
+        if (token.isNotEmpty() && text.contains(token)) text.replace(token, "•••") else text
+}
+
 class ServerDecisionMaker(
     private val settings: SettingsStore,
     private val numberedProvider: () -> List<NumberedItem>,
@@ -89,6 +130,21 @@ class ServerDecisionMaker(
             }
             outcome = callAi(endpoint, token, body)
         }
+        if (outcome is CallOutcome.Ok && ServerPolicy.isTransientHttp(outcome.code)) {
+            // Samoyik server bhul (502/503/504): ektu opekkha kore ekbar-i
+            // abar try. AI call-e server-e kono kaj hoy na, shudhu sidhanto
+            // ashe, tai abar pathano nirapod. Tarporo bhul hole niche thambo.
+            try {
+                Thread.sleep(RETRY_DELAY_MS)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return CoreAction.Stop("কাজটা থামিয়ে দেওয়া হয়েছে।")
+            }
+            outcome = callAi(endpoint, token, body)
+            if (outcome is CallOutcome.Ok && outcome.code == 401 && token.startsWith("v2.")) {
+                return CoreAction.Stop("ক্লাউড লগইনের মেয়াদ শেষ হয়ে গেছে। আবার লগইন করুন।")
+            }
+        }
         val (code, responseText) = when (outcome) {
             is CallOutcome.Ok -> outcome.code to outcome.text
             is CallOutcome.Failed -> return outcome.stop
@@ -104,15 +160,15 @@ class ServerDecisionMaker(
         }
 
         // Server Banglay bhul janale setai user-ke bolo (token thakle muche).
-        val serverError = json.optString("error").trim()
+        val serverError = json.optStringOrEmpty("error").trim()
         if (serverError.isNotEmpty()) {
             return CoreAction.Stop(clean(serverError, token))
         }
         if (code !in 200..299) {
-            return CoreAction.Stop("সার্ভার থেকে উত্তর পাইনি (কোড $code)। একটু পরে আবার চেষ্টা করুন।")
+            return CoreAction.Stop(ServerPolicy.httpErrorBangla(code))
         }
 
-        val actionText = json.optString("text").trim()
+        val actionText = json.optStringOrEmpty("text").trim()
         if (actionText.isEmpty()) {
             return CoreAction.Stop("সার্ভার কোনো কাজ বলেনি, তাই থামলাম।")
         }
@@ -169,10 +225,9 @@ class ServerDecisionMaker(
     }
 
     private fun cloudInputError(email: String, pin: String): CloudAuthResult? = when {
-        email.isEmpty() || email.any { it.isWhitespace() } ||
-            email.indexOf('@') <= 0 || email.indexOf('.', email.indexOf('@')) <= email.indexOf('@') + 1 ->
+        !AccountInputPolicy.isValidEmail(email) ->
             CloudAuthResult(false, "ইমেইলটা ঠিক মনে হচ্ছে না।")
-        pin.length !in 6..12 || !pin.all { it.isDigit() } ->
+        !AccountInputPolicy.isValidPin(pin, 6, 12) ->
             CloudAuthResult(false, "PIN ৬ থেকে ১২ সংখ্যার হতে হবে।")
         else -> null
     }
@@ -199,20 +254,25 @@ class ServerDecisionMaker(
         } catch (e: Exception) {
             return CloudAuthResult(false, "সার্ভারের উত্তর বুঝতে পারিনি।")
         }
-        val newToken = json.optString("token").trim()
+        val newToken = json.optStringOrEmpty("token").trim()
         if (code !in 200..299 || newToken.isEmpty()) {
-            val serverError = json.optString("error").trim()
+            val serverError = json.optStringOrEmpty("error").trim()
             return CloudAuthResult(
                 false,
-                clean(serverError, newToken).ifEmpty { "লগইন করা যায়নি। একটু পরে আবার চেষ্টা করুন।" },
+                clean(serverError, newToken).ifEmpty { ServerPolicy.httpErrorBangla(code) },
             )
         }
-        // Meyad server theke; parse na hole 30 din dhore ni na — sotty
-        // kotha: token server-ei jachai hobe, ekhane shudhu session dekhanor jonno.
-        val expiresAtMs = try {
-            java.time.Instant.parse(json.optString("expiresAt")).toEpochMilli()
-        } catch (e: Exception) {
-            System.currentTimeMillis() + 30L * 24 * 60 * 60 * 1000
+        // Meyad server thekei: ISO expiresAt, na hole expiresIn. Dutoi
+        // na thakle/baatil hole andaje meyad dhore token rakhi na —
+        // sotty kotha bole abar try korte boli.
+        val nowMs = System.currentTimeMillis()
+        val expiresAtMs = ServerPolicy.expiryMs(
+            json.optStringOrEmpty("expiresAt"),
+            json.optLong("expiresIn", 0L),
+            nowMs,
+        )
+        if (expiresAtMs == null || expiresAtMs <= nowMs) {
+            return CloudAuthResult(false, "সার্ভার লগইনের মেয়াদ ঠিকমতো জানায়নি। আবার চেষ্টা করুন।")
         }
         return try {
             settings.deviceToken = newToken // encrypted jaygay boshe
@@ -262,14 +322,12 @@ class ServerDecisionMaker(
                 CoreAction.Stop("সার্ভারের সাথে যোগাযোগ করা যাচ্ছে না। নেট দেখে আবার চেষ্টা করুন।")
             )
         }
-        val newToken = json.optString("token").trim()
+        val newToken = json.optStringOrEmpty("token").trim()
         if (code !in 200..299 || newToken.isEmpty()) {
-            val serverError = json.optString("error").trim()
+            val serverError = json.optStringOrEmpty("error").trim()
             return TokenOutcome.Failed(
                 CoreAction.Stop(
-                    serverError.ifEmpty {
-                        "সার্ভারে অ্যাপটা চেনানো যায়নি। একটু পরে আবার চেষ্টা করুন।"
-                    }
+                    serverError.ifEmpty { ServerPolicy.httpErrorBangla(code) }
                 )
             )
         }
@@ -293,8 +351,12 @@ class ServerDecisionMaker(
             CallOutcome.Failed(networkStop(e))
         }
 
+    private class ResponseTooLargeException : IOException("response too large")
+
     /** Network exception -> user-ke bolar moto Bangla karon. */
     private fun networkStop(e: Exception): CoreAction.Stop = when (e) {
+        is ResponseTooLargeException ->
+            CoreAction.Stop("সার্ভারের উত্তরটা অনেক বড়, তাই থামলাম। আবার চেষ্টা করুন।")
         is MalformedURLException ->
             CoreAction.Stop("সার্ভারের ঠিকানাটা ঠিক মনে হচ্ছে না। সেটিংসে ঠিকানাটা দেখুন।")
         is SocketTimeoutException ->
@@ -312,9 +374,15 @@ class ServerDecisionMaker(
     /**
      * POST kore (status code, response body) ferot dey. Body size badha.
      * [token] null hole Authorization header jay na (register call).
+     * Shudhu HTTPS: token/PIN/deviceId plain HTTP-te kokhonoi jabe na —
+     * endpoint http hole connection kholar agei thamiye dei.
      */
     private fun postJson(endpoint: String, token: String?, body: String): Pair<Int, String> {
-        val connection = URL(endpoint).openConnection() as HttpURLConnection
+        val url = URL(endpoint)
+        if (!url.protocol.equals("https", ignoreCase = true)) {
+            throw MalformedURLException("endpoint must use https")
+        }
+        val connection = url.openConnection() as HttpURLConnection
         try {
             connection.requestMethod = "POST"
             connection.connectTimeout = TIMEOUT_MS
@@ -330,7 +398,11 @@ class ServerDecisionMaker(
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val text = stream?.use { input ->
-                val bytes = input.readBytesUpTo(MAX_RESPONSE_BYTES)
+                // Limit-er cheye 1 byte beshi pori: beshi ele chupchap
+                // kete na diye sposhto bhul janao, nahole ordhek JSON
+                // parse bhul hoye "bujhini" message jeto.
+                val bytes = input.readBytesUpTo(MAX_RESPONSE_BYTES + 1)
+                if (bytes.size > MAX_RESPONSE_BYTES) throw ResponseTooLargeException()
                 String(bytes, Charsets.UTF_8)
             } ?: ""
             return code to text
@@ -362,22 +434,22 @@ class ServerDecisionMaker(
     // --- Server-er action JSON -> CoreAction ---
 
     private fun toCoreAction(json: JSONObject, token: String): CoreAction {
-        return when (val action = json.optString("action").trim().lowercase()) {
-            "tap" -> tapLike(json, longPress = false)
-            "long_press", "longpress" -> tapLike(json, longPress = true)
+        return when (val action = json.optStringOrEmpty("action").trim().lowercase()) {
+            "tap" -> tapLike(json, longPress = false, token)
+            "long_press", "longpress" -> tapLike(json, longPress = true, token)
             "type" -> typeText(json)
             "scroll" -> scroll(json)
             "swipe" -> swipe(json)
-            "open_app", "open" -> openApp(json)
+            "open_app", "open" -> openApp(json, token)
             "back" -> CoreAction.Back
             "home" -> CoreAction.Home
             "wait" -> waitAction(json)
             "ask" -> CoreAction.Stop(
-                clean(json.optString("text").trim(), token)
+                clean(json.optStringOrEmpty("text").trim(), token)
                     .ifEmpty { "আপনার কাছে একটা জিনিস জানতে চাই, কিন্তু প্রশ্নটা বুঝিনি।" }
             )
             "done", "stop" -> CoreAction.Stop(
-                clean(json.optString("text").ifBlank { json.optString("reason") }.trim(), token)
+                clean(json.optStringOrEmpty("text").ifBlank { json.optStringOrEmpty("reason") }.trim(), token)
                     .ifEmpty { "কাজ শেষ।" }
             )
             "key", "enter", "press_enter" -> keyAction(json)
@@ -392,7 +464,7 @@ class ServerDecisionMaker(
      * Back/home key hole seta nirapod, kore dei.
      */
     private fun keyAction(json: JSONObject): CoreAction {
-        return when (json.optString("key").trim().lowercase().ifEmpty { "enter" }) {
+        return when (json.optStringOrEmpty("key").trim().lowercase().ifEmpty { "enter" }) {
             "back" -> CoreAction.Back
             "home" -> CoreAction.Home
             else -> CoreAction.Stop(
@@ -402,7 +474,7 @@ class ServerDecisionMaker(
         }
     }
 
-    private fun tapLike(json: JSONObject, longPress: Boolean): CoreAction {
+    private fun tapLike(json: JSONObject, longPress: Boolean, token: String): CoreAction {
         val element = json.optInt("element", -1)
         if (element > 0) {
             val node = numberedProvider().byNumber(element)
@@ -424,14 +496,16 @@ class ServerDecisionMaker(
         if (!insideScreen(x, y)) {
             return CoreAction.Stop("ট্যাপের জায়গাটা স্ক্রিনের বাইরে, তাই থামলাম।")
         }
-        val label = json.optString("label").trim().takeIf { it.isNotEmpty() }
+        // Label user-ke bola/log hoy — server token bosiye dile muche dao.
+        val label = clean(json.optStringOrEmpty("label").trim(), token)
+            .takeIf { it.isNotEmpty() }
         return if (longPress) CoreAction.LongPress(x, y, label) else CoreAction.Tap(x, y, label)
     }
 
     private fun typeText(json: JSONObject): CoreAction {
         // Sheshe newline thakle seta Enter-er moto submit korte pare —
         // lekha tuku likhbo, submit korbo na.
-        val text = json.optString("text").trimEnd('\n', '\r')
+        val text = json.optStringOrEmpty("text").trimEnd('\n', '\r')
         if (text.isEmpty()) {
             return CoreAction.Stop("কী লিখবো সার্ভার তা বলেনি, তাই থামলাম।")
         }
@@ -458,7 +532,7 @@ class ServerDecisionMaker(
         val dx = width * 3 / 10
         val dy = height * 3 / 10
         // "down" scroll mane niche-r jinish dekhbo: angul upore uthbe.
-        return when (json.optString("direction").trim().lowercase()) {
+        return when (json.optStringOrEmpty("direction").trim().lowercase()) {
             "down" -> CoreAction.Swipe(cx, cy + dy, cx, cy - dy, SWIPE_MS)
             "up" -> CoreAction.Swipe(cx, cy - dy, cx, cy + dy, SWIPE_MS)
             "left" -> CoreAction.Swipe(cx + dx, cy, cx - dx, cy, SWIPE_MS)
@@ -482,16 +556,19 @@ class ServerDecisionMaker(
             else -> return CoreAction.Stop("সোয়াইপ কোথায় শেষ হবে সার্ভার তা বলেনি, তাই থামলাম।")
         }
         val (width, height) = screenSizeProvider()
-        fun clampX(v: Int) = if (width > 0) v.coerceIn(0, width - 1) else v.coerceAtLeast(0)
-        fun clampY(v: Int) = if (height > 0) v.coerceIn(0, height - 1) else v.coerceAtLeast(0)
+        if (width <= 0 || height <= 0) {
+            return CoreAction.Stop("স্ক্রিনের মাপ জানি না, তাই সোয়াইপ করতে পারছি না।")
+        }
+        fun clampX(v: Int) = v.coerceIn(0, width - 1)
+        fun clampY(v: Int) = v.coerceIn(0, height - 1)
         return CoreAction.Swipe(
             clampX(json.optInt("x")), clampY(json.optInt("y")),
             clampX(toX), clampY(toY), SWIPE_MS,
         )
     }
 
-    private fun openApp(json: JSONObject): CoreAction {
-        val app = json.optString("app").trim()
+    private fun openApp(json: JSONObject, token: String): CoreAction {
+        val app = clean(json.optStringOrEmpty("app").trim(), token)
         if (app.isEmpty()) {
             return CoreAction.Stop("কোন অ্যাপ খুলবো সার্ভার তা বলেনি, তাই থামলাম।")
         }
@@ -520,9 +597,16 @@ class ServerDecisionMaker(
         return x < width && y < height
     }
 
-    /** Server-er lekhar vitore token chole ele muche dao. */
+    /**
+     * JSON null hole khali string. Android org.json-e optString JSON
+     * null-ke "null" lekha baniye dey — seta token/error hisebe dhora
+     * jabe na (bogus "null" token save hoye jeto). Key na thakleo khali.
+     */
+    private fun JSONObject.optStringOrEmpty(key: String): String =
+        if (isNull(key)) "" else optString(key)
+
     private fun clean(text: String, token: String): String =
-        if (token.isNotEmpty() && text.contains(token)) text.replace(token, "•••") else text
+        ServerPolicy.cleanToken(text, token)
 
     /**
      * Model majhe majhe JSON-er charpashe code fence ba kotha bosiye dey.
@@ -545,6 +629,7 @@ class ServerDecisionMaker(
         const val MAX_HISTORY = 20
         const val MAX_WAIT_MS = 10_000L
         const val SWIPE_MS = 350L
+        const val RETRY_DELAY_MS = 800L
 
         // Chena app-er naam -> package. Camera/Clock OEM onujayi alada hote
         // pare; package na mille runner false dibe, loop screen-stuck-e thambe.

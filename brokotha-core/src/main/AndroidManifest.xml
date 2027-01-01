@@ -14,6 +14,8 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
+    <!-- Real 3D interface OpenGL ES 3.0; na thakle 2D fallback, tai required=false. -->
+    <uses-feature android:glEsVersion="0x00030000" android:required="false" />
 
     <!-- Package visibility for the speech recognizer and TTS engine lookups. -->
     <queries>
@@ -23,7 +25,82 @@
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
+        <!-- App khola: Android 11+ package visibility. Ei query na thakle
+             getLaunchIntentForPackage WhatsApp/Facebook-er jonno null
+             dey (Boss phone test bug). MAIN/LAUNCHER diye sob launcher
+             app dekha jay, niche chena package-gulo explicit-o ache. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <package android:name="com.android.calculator2" />
+        <package android:name="com.android.calendar" />
+        <package android:name="com.android.camera" />
+        <package android:name="com.android.camera2" />
+        <package android:name="com.android.chrome" />
+        <package android:name="com.android.contacts" />
+        <package android:name="com.android.deskclock" />
+        <package android:name="com.android.dialer" />
+        <package android:name="com.android.gallery3d" />
+        <package android:name="com.android.mms" />
+        <package android:name="com.android.settings" />
+        <package android:name="com.android.soundrecorder" />
+        <package android:name="com.android.vending" />
+        <package android:name="com.bKash.customerapp" />
+        <package android:name="com.canva.editor" />
+        <package android:name="com.daraz.android" />
+        <package android:name="com.dbbl.mbs.apps.main" />
+        <package android:name="com.facebook.katana" />
+        <package android:name="com.facebook.lite" />
+        <package android:name="com.facebook.mlite" />
+        <package android:name="com.facebook.orca" />
+        <package android:name="com.global.foodpanda.android" />
+        <package android:name="com.google.android.GoogleCamera" />
+        <package android:name="com.google.android.apps.bard" />
+        <package android:name="com.google.android.apps.docs" />
+        <package android:name="com.google.android.apps.maps" />
+        <package android:name="com.google.android.apps.meetings" />
+        <package android:name="com.google.android.apps.messaging" />
+        <package android:name="com.google.android.apps.photos" />
+        <package android:name="com.google.android.apps.weather" />
+        <package android:name="com.google.android.calculator" />
+        <package android:name="com.google.android.calendar" />
+        <package android:name="com.google.android.contacts" />
+        <package android:name="com.google.android.deskclock" />
+        <package android:name="com.google.android.dialer" />
+        <package android:name="com.google.android.documentsui" />
+        <package android:name="com.google.android.gm" />
+        <package android:name="com.google.android.keep" />
         <package android:name="com.google.android.youtube" />
+        <package android:name="com.imo.android.imoim" />
+        <package android:name="com.instagram.android" />
+        <package android:name="com.konasl.nagad" />
+        <package android:name="com.lemon.lvoverseas" />
+        <package android:name="com.mcc.prothomalo" />
+        <package android:name="com.netflix.mediaclient" />
+        <package android:name="com.openai.chatgpt" />
+        <package android:name="com.portonics.mygp" />
+        <package android:name="com.shohoz.rides" />
+        <package android:name="com.snapchat.android" />
+        <package android:name="com.spotify.music" />
+        <package android:name="com.ss.android.ugc.trill" />
+        <package android:name="com.viber.voip" />
+        <package android:name="com.vivo.alarmclock" />
+        <package android:name="com.vivo.calculator" />
+        <package android:name="com.vivo.calendar" />
+        <package android:name="com.vivo.camera" />
+        <package android:name="com.vivo.compass" />
+        <package android:name="com.vivo.contacts" />
+        <package android:name="com.vivo.dialer" />
+        <package android:name="com.vivo.gallery" />
+        <package android:name="com.vivo.mms" />
+        <package android:name="com.vivo.soundrecorder" />
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+        <package android:name="com.zhiliaoapp.musically" />
+        <package android:name="org.telegram.messenger" />
+        <package android:name="org.telegram.messenger.web" />
+        <package android:name="us.zoom.videomeetings" />
         <intent>
             <action android:name="android.intent.action.DIAL" />
             <data android:scheme="tel" />
@@ -34,6 +111,10 @@
         <intent>
             <action android:name="android.intent.action.SET_TIMER" />
         </intent>
+        <package android:name="com.bikroy" />
+        <package android:name="com.ubercab" />
+        <package android:name="com.bkash.customerapp" />
+        <package android:name="com.google.android.apps.authenticator2" />
     </queries>
 
     <application

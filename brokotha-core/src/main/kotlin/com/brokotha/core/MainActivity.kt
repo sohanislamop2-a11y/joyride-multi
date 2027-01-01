@@ -1,5 +1,6 @@
 package com.brokotha.core
 
+import android.animation.ValueAnimator
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
@@ -12,6 +13,8 @@ import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.LinearInterpolator
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -28,7 +31,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Voxa-r main screen — pura programmatic UI, Compose/XML layout nai.
- * Upor Voxa voice orb, majhe mic + lekha command, niche settings/login.
+ * Kalo background-e upor Voxa title, majhe boro nil gol Start button
+ * (VoxaGLView mode=2, OpenGL ES 3.0, chap dile mic), niche lekha command,
+ * tarpor settings/login.
  * Command background thread-e chole; bipodjonok kaj-e AlertDialog-e
  * user-er "ha" na pele egobe na.
  */
@@ -43,7 +48,9 @@ class MainActivity : Activity() {
     private val executor = Executors.newSingleThreadExecutor()
     private val running = AtomicBoolean(false)
 
-    private lateinit var voiceOrb: TextView
+    private lateinit var startView: VoxaGLView
+    private var spinAnimator: ValueAnimator? = null
+    private var orbActive = false
     private lateinit var orbCaption: TextView
     private lateinit var statusText: TextView
     private lateinit var accountText: TextView
@@ -61,16 +68,24 @@ class MainActivity : Activity() {
         setContentView(buildUi())
         refreshAccount()
         refreshAccessibility()
-        setStatus("আসসালামু আলাইকুম! মাইকে চাপ দিয়ে বাংলায় বলো, বা নিচে লিখে “চালাও” চাপো।")
+        setStatus("আসসালামু আলাইকুম! নীল Start বাটনে চাপ দিয়ে বাংলায় বলো, বা নিচে লিখে “চালাও” চাপো।")
     }
 
     override fun onResume() {
         super.onResume()
+        if (::startView.isInitialized) startView.onResume()
         refreshAccount()
         refreshAccessibility()
     }
 
+    override fun onPause() {
+        if (::startView.isInitialized) startView.onPause()
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        spinAnimator?.cancel()
+        spinAnimator = null
         voice?.shutdown()
         voice = null
         sound.release()
@@ -88,30 +103,55 @@ class MainActivity : Activity() {
             cornerRadius = dp(radiusDp).toFloat()
         }
 
-    /** Dark prothom look-er sathe miliye gol voice orb; active hole ujjol teal. */
-    private fun orbBackground(active: Boolean): GradientDrawable =
-        GradientDrawable().apply {
-            setShape(GradientDrawable.OVAL)
-            setGradientType(GradientDrawable.RADIAL_GRADIENT)
-            setColors(
-                intArrayOf(
-                    if (active) Color.rgb(72, 230, 210) else Color.rgb(28, 150, 175),
-                    Color.rgb(8, 52, 74),
-                ),
-            )
-            setGradientRadius(dp(72).toFloat())
-            setStroke(
-                dp(2),
-                if (active) Color.rgb(170, 250, 240) else Color.argb(140, 170, 215, 225),
-            )
-        }
-
+    /**
+     * Start button-er obostha: active (shunchi/kaj cholche) hole halka
+     * spin + ektu boro scale, inactive hole spin theme soja (0 deg) hoye jay.
+     * Caption niche "Voxa ready" / "শুনছি…" / "কাজ চলছে…" dekhay.
+     */
     private fun setOrbState(active: Boolean, caption: String) {
         runOnUiThread {
-            if (!::voiceOrb.isInitialized) return@runOnUiThread
-            voiceOrb.background = orbBackground(active)
-            voiceOrb.text = if (active) "◉" else "🎤"
+            if (!::startView.isInitialized) return@runOnUiThread
             orbCaption.text = caption
+            if (!active) startView.expression = VoxaCharacterView.Expression.IDLE
+            if (active == orbActive) return@runOnUiThread
+            orbActive = active
+            spinAnimator?.cancel()
+            if (active) {
+                val from = startView.spinDeg
+                spinAnimator = ValueAnimator.ofFloat(from, from + 360f).apply {
+                    duration = 2600
+                    repeatCount = ValueAnimator.INFINITE
+                    repeatMode = ValueAnimator.RESTART
+                    interpolator = LinearInterpolator()
+                    addUpdateListener {
+                        startView.spinDeg = (it.animatedValue as? Float ?: 0f)
+                        startView.invalidate()
+                    }
+                    start()
+                }
+                startView.animate().scaleX(1.04f).scaleY(1.04f).setDuration(220).start()
+            } else {
+                // Kachakachi purno ghurnone theme soja boshao, hothat laf na diye.
+                val current = startView.spinDeg
+                val target = Math.ceil((current / 360f).toDouble()).toFloat() * 360f
+                if (target > current) {
+                    spinAnimator = ValueAnimator.ofFloat(current, target).apply {
+                        duration = 280
+                        interpolator = DecelerateInterpolator()
+                        addUpdateListener {
+                            startView.spinDeg =
+                                if (it.animatedFraction >= 1f) 0f else (it.animatedValue as? Float ?: 0f)
+                            startView.invalidate()
+                        }
+                        start()
+                    }
+                } else {
+                    spinAnimator = null
+                    startView.spinDeg = 0f
+                    startView.invalidate()
+                }
+                startView.animate().scaleX(1f).scaleY(1f).setDuration(220).start()
+            }
         }
     }
 
@@ -119,7 +159,7 @@ class MainActivity : Activity() {
         TextView(this).apply {
             this.text = text
             textSize = sizeSp
-            setTextColor(Color.rgb(225, 240, 245))
+            setTextColor(Color.rgb(240, 240, 240))
             if (bold) setTypeface(typeface, Typeface.BOLD)
             setPadding(0, dp(14), 0, dp(6))
         }
@@ -127,10 +167,10 @@ class MainActivity : Activity() {
     private fun field(hintText: String, password: Boolean = false, email: Boolean = false): EditText =
         EditText(this).apply {
             hint = hintText
-            setHintTextColor(Color.rgb(140, 170, 185))
+            setHintTextColor(Color.rgb(150, 150, 150))
             setTextColor(Color.WHITE)
             textSize = 15f
-            background = roundedBg(Color.argb(70, 255, 255, 255), 12)
+            background = roundedBg(Color.rgb(30, 30, 30), 12)
             setPadding(dp(14), dp(12), dp(14), dp(12))
             inputType = when {
                 password -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -167,42 +207,8 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(24), dp(20), dp(32))
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(
-                    Color.rgb(6, 24, 48),
-                    Color.rgb(8, 52, 74),
-                    Color.rgb(10, 84, 92),
-                ),
-            )
+            setBackgroundColor(Color.rgb(5, 5, 5))
         }
-
-        // Clean Voxa voice orb — ager dark gradient look, kono character nai.
-        val orbWrap = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(170),
-            )
-        }
-        voiceOrb = TextView(this).apply {
-            text = "🎤"
-            textSize = 44f
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = orbBackground(active = false)
-            layoutParams = LinearLayout.LayoutParams(dp(112), dp(112))
-        }
-        orbWrap.addView(voiceOrb)
-        orbCaption = TextView(this).apply {
-            text = "Voxa ready"
-            textSize = 13f
-            gravity = Gravity.CENTER
-            setTextColor(Color.rgb(170, 215, 225))
-            setPadding(0, dp(8), 0, 0)
-        }
-        orbWrap.addView(orbCaption)
-        root.addView(orbWrap)
 
         root.addView(TextView(this).apply {
             text = "Voxa"
@@ -215,8 +221,8 @@ class MainActivity : Activity() {
             text = "বাংলায় বলো, ফোন কাজ করবে"
             textSize = 15f
             gravity = Gravity.CENTER
-            setTextColor(Color.rgb(170, 215, 225))
-            setPadding(0, dp(2), 0, dp(10))
+            setTextColor(Color.rgb(170, 170, 170))
+            setPadding(0, dp(2), 0, dp(4))
         })
 
         accountText = TextView(this).apply {
@@ -226,19 +232,41 @@ class MainActivity : Activity() {
         }
         root.addView(accountText)
 
-        statusText = TextView(this).apply {
-            textSize = 16f
-            setTextColor(Color.rgb(235, 248, 250))
-            background = roundedBg(Color.argb(60, 255, 255, 255), 14)
-            setPadding(dp(16), dp(14), dp(16), dp(14))
+        // Majhe boro nil gol Start button — VoxaCharacterView mode=2
+        // (nil gol + sada triangle character view nijei ake); chap dilei mic.
+        val startWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(12) }
+            ).apply { topMargin = dp(16) }
         }
-        root.addView(statusText)
+        startView = VoxaGLView(this).apply {
+            mode = 2
+            openProgress = 0f
+            spinDeg = 0f
+            contentDescription = "Voxa Start — কথা বলো"
+            isClickable = true
+            isFocusable = true
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(340))
+            setOnClickListener {
+                sound.startPress()
+                onMicPressed()
+            }
+        }
+        startWrap.addView(startView)
+        root.addView(startWrap)
 
-        root.addView(actionButton("🎤  কথা বলো", Color.rgb(16, 140, 160), 22f) { onMicPressed() })
+        orbCaption = TextView(this).apply {
+            text = "Voxa ready"
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(190, 190, 190))
+            setPadding(0, dp(10), 0, 0)
+        }
+        root.addView(orbCaption)
 
+        // Start button-er nichei lekha command.
         root.addView(label("অথবা লিখে দাও", bold = true))
         commandInput = field("যেমন: ইউটিউব খোলো")
         root.addView(commandInput)
@@ -248,14 +276,25 @@ class MainActivity : Activity() {
 
         root.addView(actionButton("⛔  STOP — কাজ থামাও", Color.rgb(200, 40, 40), 20f) { onStopPressed() })
 
+        statusText = TextView(this).apply {
+            textSize = 16f
+            setTextColor(Color.rgb(235, 235, 235))
+            background = roundedBg(Color.rgb(24, 24, 24), 14)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(16) }
+        }
+        root.addView(statusText)
+
         // Accessibility permission.
         root.addView(label("ফোন চালানোর অনুমতি", bold = true))
         accessText = TextView(this).apply {
             textSize = 14f
-            setTextColor(Color.rgb(190, 220, 230))
+            setTextColor(Color.rgb(190, 190, 190))
         }
         root.addView(accessText)
-        root.addView(actionButton("Accessibility চালু করো", Color.rgb(70, 90, 160)) {
+        root.addView(actionButton("Accessibility চালু করো", Color.rgb(42, 42, 46)) {
             try {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             } catch (e: Exception) {
@@ -268,7 +307,7 @@ class MainActivity : Activity() {
         endpointInput = field("Server endpoint (https://…)")
         endpointInput.setText(settings.endpoint)
         root.addView(endpointInput)
-        root.addView(actionButton("সেটিংস সেভ করো", Color.rgb(70, 90, 160)) { saveSettings() })
+        root.addView(actionButton("সেটিংস সেভ করো", Color.rgb(42, 42, 46)) { saveSettings() })
 
         // Login / trial.
         root.addView(label("অ্যাকাউন্ট", bold = true))
@@ -277,18 +316,18 @@ class MainActivity : Activity() {
         pinInput = field("PIN", password = true)
         root.addView(pinInput)
         root.addView(actionButton("লগইন করো", Color.rgb(34, 150, 90)) { doLogin(create = false) })
-        root.addView(actionButton("নতুন অ্যাকাউন্ট বানাও", Color.rgb(70, 90, 160)) { doLogin(create = true) })
+        root.addView(actionButton("নতুন অ্যাকাউন্ট বানাও", Color.rgb(42, 42, 46)) { doLogin(create = true) })
         root.addView(actionButton("৩০ মিনিট ট্রায়াল শুরু করো", Color.rgb(200, 130, 30)) {
             account.startTrial()
             refreshAccount()
             sound.success()
-            setStatus("ট্রায়াল শুরু হয়েছে! এখন মাইকে চাপ দিয়ে বাংলায় বলো।")
+            setStatus("ট্রায়াল শুরু হয়েছে! এখন নীল Start বাটনে চাপ দিয়ে বাংলায় বলো।")
         })
 
         val soundToggle = CheckBox(this).apply {
             text = "সাউন্ড চালু রাখো"
             textSize = 15f
-            setTextColor(Color.rgb(225, 240, 245))
+            setTextColor(Color.rgb(240, 240, 240))
             isChecked = sound.enabled
             setPadding(0, dp(16), 0, 0)
             setOnCheckedChangeListener { _, checked ->
@@ -300,6 +339,7 @@ class MainActivity : Activity() {
 
         return ScrollView(this).apply {
             isFillViewport = true
+            setBackgroundColor(Color.rgb(5, 5, 5))
             addView(root)
         }
     }
@@ -376,6 +416,7 @@ class MainActivity : Activity() {
 
     private fun startListening() {
         setOrbState(active = true, caption = "শুনছি…")
+        startView.expression = VoxaCharacterView.Expression.LISTENING
         sound.listen()
         setStatus("শুনছি… বাংলায় বলো 🎧")
         voiceManager().startListening()
@@ -422,6 +463,7 @@ class MainActivity : Activity() {
             return
         }
         setOrbState(active = true, caption = "কাজ চলছে…")
+        startView.expression = VoxaCharacterView.Expression.THINKING
         setStatus("কাজ শুরু করছি: “$command”")
         executor.execute {
             val result = try {

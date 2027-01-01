@@ -33,6 +33,7 @@ enum class LoopOutcome {
     NO_SCREEN,          // screen pora jay ni
     STEP_LIMIT,         // maxSteps shesh, kaj shesh hoy ni
     SCREEN_STUCK,       // kaj korleo screen bodlay ni bar bar
+    RUN_FAILED,         // kaj chalano jay ni bar bar / decider bhul koreche
 }
 
 /** Loop-er fol: ki holo, koyta kaj cholche, history, ar Banglay khobor. */
@@ -57,10 +58,13 @@ class AgentLoop(
     private val confirmer: Confirmer? = null,
     private val maxSteps: Int = 60,
     private val stuckLimit: Int = 2,
+    /** Porpor koybar kaj fail hole loop theme jabe; tar age decider onno poth pabe. */
+    private val failLimit: Int = 2,
 ) {
     init {
         require(maxSteps > 0) { "maxSteps positive hote hobe: $maxSteps" }
         require(stuckLimit > 0) { "stuckLimit positive hote hobe: $stuckLimit" }
+        require(failLimit > 0) { "failLimit positive hote hobe: $failLimit" }
     }
 
     /** Baire theke true kore dile loop porer step-er agei theme jabe. */
@@ -77,6 +81,7 @@ class AgentLoop(
         val history = mutableListOf<String>()
         var stepsRun = 0
         var stuckCount = 0
+        var failCount = 0
 
         // Fol bananor choto helper: history-r copy jay, bhitore bodlabe na.
         fun result(outcome: LoopOutcome, message: String) =
@@ -88,12 +93,25 @@ class AgentLoop(
                 return result(LoopOutcome.STOPPED, "ঠিক আছে, কাজ থামিয়ে দিলাম।")
             }
 
-            // Screen na pele andaje kaj kora jabe na.
-            val root = screen.read()
-                ?: return result(LoopOutcome.NO_SCREEN, "স্ক্রিন পড়তে পারছি না, তাই কাজ থামালাম।")
+            // Screen na pele andaje kaj kora jabe na. Porte giye exception
+            // eleo crash na, NO_SCREEN diye theme jao.
+            val root = try {
+                screen.read()
+            } catch (e: Exception) {
+                null
+            } ?: return result(LoopOutcome.NO_SCREEN, "স্ক্রিন পড়তে পারছি না, তাই কাজ থামালাম।")
             val fingerprintBefore = root.fingerprint()
 
-            val action = decider.decide(task, ScreenSummary.build(root), history.toList())
+            // Decider bhul korle (server bondho, kharap uttor) crash na kore
+            // RUN_FAILED bolo — user ontoto Banglay karon pabe.
+            val action = try {
+                decider.decide(task, ScreenSummary.build(root), history.toList())
+            } catch (e: Exception) {
+                return result(
+                    LoopOutcome.RUN_FAILED,
+                    "কী করবো ঠিক করতে পারলাম না, তাই কাজ থামালাম।",
+                )
+            }
 
             // Decider Stop bolle kaj shesh; Stop chalano hoy na, history-teo jay na.
             if (action is CoreAction.Stop) {
@@ -105,40 +123,69 @@ class AgentLoop(
             }
 
             // Safety check: block hole theme jao, ha lagle user-ke jiggasha koro.
+            // Message/history-te TypeText-er asol lekha kokhono na — atkano
+            // password/OTP-o fash hobe na (safeDescription).
             when (SafetyGate.check(action, userConfirmed = false)) {
                 SafetyDecision.BLOCK ->
                     return result(
                         LoopOutcome.BLOCKED,
-                        "এই কাজটা নিরাপত্তার জন্য করতে পারবো না: ${action.banglaDescription}",
+                        "এই কাজটা নিরাপত্তার জন্য করতে পারবো না: ${safeDescription(action)}",
                     )
                 SafetyDecision.NEED_CONFIRMATION -> {
-                    val ha = confirmer?.confirm(action) ?: false
+                    val ha = try {
+                        confirmer?.confirm(action) ?: false
+                    } catch (e: Exception) {
+                        false
+                    }
                     if (!ha) {
                         return result(
                             LoopOutcome.NEEDS_CONFIRMATION,
-                            "আপনার অনুমতি দরকার: ${action.banglaDescription}",
+                            "আপনার অনুমতি দরকার: ${safeDescription(action)}",
                         )
                     }
                     // Ha paoar poreo abar check: gopon jinish ha bolleo hobe na.
                     if (SafetyGate.check(action, userConfirmed = true) == SafetyDecision.BLOCK) {
                         return result(
                             LoopOutcome.BLOCKED,
-                            "এই কাজটা নিরাপত্তার জন্য করতে পারবো না: ${action.banglaDescription}",
+                            "এই কাজটা নিরাপত্তার জন্য করতে পারবো না: ${safeDescription(action)}",
                         )
                     }
                 }
                 SafetyDecision.ALLOW -> Unit
             }
 
-            // Kaj chalao, history-te Bangla bornona rakho.
-            runner.run(action)
+            // Kaj chalao. Fail hole (false ba exception) songe songe theme
+            // na giye history-te fail-er khobor diye decider-ke onno poth
+            // khujte dao — kintu porpor failLimit bar fail hole theme jao,
+            // na hole ek-i bhul ghure ghure cholbe.
+            val ran = try {
+                runner.run(action)
+            } catch (e: Exception) {
+                false
+            }
             stepsRun++
-            history += action.banglaDescription
+            if (!ran) {
+                failCount++
+                history += "${safeDescription(action)} — কিন্তু কাজটা হলো না"
+                if (failCount >= failLimit) {
+                    return result(
+                        LoopOutcome.RUN_FAILED,
+                        "কাজটা বার বার করতে পারলাম না, তাই থামলাম: ${safeDescription(action)}",
+                    )
+                }
+                continue
+            }
+            failCount = 0
+            history += safeDescription(action)
 
             // Step check: kajer pore screen bodleche kina. Wait-e screen na
             // bodlano shavabik, tai Wait stuck hisabe dhori na, reset-o kori na.
             if (action !is CoreAction.Wait) {
-                val after = screen.read()
+                val after = try {
+                    screen.read()
+                } catch (e: Exception) {
+                    null
+                }
                 if (after != null) {
                     if (after.fingerprint() == fingerprintBefore) {
                         stuckCount++
@@ -151,11 +198,21 @@ class AgentLoop(
                     } else {
                         stuckCount = 0
                     }
+                } else {
+                    // Screen hariye geche: ager stuck hisab ar khate na,
+                    // porer step-e screen na pele NO_SCREEN hobe.
+                    stuckCount = 0
                 }
-                // after null hole porer step-e NO_SCREEN hobe, ekhane hisab na.
             }
         }
 
         return result(LoopOutcome.STEP_LIMIT, "অনেক চেষ্টা করলাম, কিন্তু কাজটা শেষ হলো না।")
     }
+
+    /**
+     * User/history-r jonno bornona, kintu TypeText-er asol lekha na —
+     * history decider (server) porjonto jay, tai lekha sekhane fash hobe na.
+     */
+    private fun safeDescription(action: CoreAction): String =
+        if (action is CoreAction.TypeText) "লেখা টাইপ করবো" else action.banglaDescription
 }

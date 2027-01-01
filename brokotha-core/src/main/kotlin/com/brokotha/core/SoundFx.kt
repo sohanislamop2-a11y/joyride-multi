@@ -72,7 +72,10 @@ class SoundFx(context: Context) {
             // ToneGenerator fallback bajabe.
         }
         // Ready 5ta WAV preload (stop.wav shoho pack ekhon purno).
-        listOf("tap.wav", "listen.wav", "success.wav", "error.wav", "stop.wav")
+        listOf(
+                "tap.wav", "listen.wav", "success.wav", "error.wav", "stop.wav",
+                "tear.wav", "reveal.wav", "start_press.wav",
+            )
             .forEach { preload(it) }
     }
 
@@ -185,6 +188,23 @@ class SoundFx(context: Context) {
     /** STOP chaple kora stop.wav, na bajle tone fallback. */
     fun stop() = play("stop.wav") {
         playTone(ToneGenerator.TONE_DTMF_0, 200)
+    }
+
+    /** Packet chhera — foil tear noise + crackle. */
+    fun tear() = play("tear.wav") {
+        playTone(ToneGenerator.TONE_DTMF_7, 180)
+    }
+
+    /** Character beriye asha — rising chime arpeggio + sparkle. */
+    fun reveal() = play("reveal.wav") {
+        playTone(ToneGenerator.TONE_DTMF_1, 90)
+        handler.postDelayed({ playTone(ToneGenerator.TONE_DTMF_5, 90) }, 110)
+        handler.postDelayed({ playTone(ToneGenerator.TONE_DTMF_9, 160) }, 220)
+    }
+
+    /** Start puck chap — deep thock + confirm chime. */
+    fun startPress() = play("start_press.wav") {
+        playTone(ToneGenerator.TONE_DTMF_0, 120)
     }
 
     // ---------- Intro music (lomba loop, MediaPlayer) ----------

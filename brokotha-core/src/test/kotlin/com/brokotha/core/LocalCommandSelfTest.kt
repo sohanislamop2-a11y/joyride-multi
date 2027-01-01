@@ -204,6 +204,54 @@ object LocalCommandSelfTest {
         check("routine cancel",
             BanglaCommandParser.parse("routine batil koro") == ParsedCommand.RoutineCancel)
 
+        // ---- FIX-A: H1/H2 polite prefix token index ----
+        check("fixA dial bro polite", local("bro Rahim ke call dao") ==
+            CoreAction.Dial("Rahim"))
+        check("fixA dial please polite", local("please call Rahim") ==
+            CoreAction.Dial("Rahim"))
+        check("fixA dial daya kore polite", local("দয়া করে রহিমকে কল দাও") ==
+            CoreAction.Dial("রহিম"))
+        check("fixA yt bro polite", local("bro youtube e messi search koro") ==
+            CoreAction.YouTubeSearch("messi"))
+        check("fixA yt please polite case", local("please youtube e Messi goal search koro") ==
+            CoreAction.YouTubeSearch("Messi goal"))
+        check("fixA yt colon token", local("youtube : Messi search koro") ==
+            CoreAction.YouTubeSearch("Messi"))
+        check("fixA dial bro comma polite", local("bro, Rahim ke call dao") ==
+            CoreAction.Dial("Rahim"))
+        check("fixA yt bro comma polite", local("bro, youtube e messi search koro") ==
+            CoreAction.YouTubeSearch("messi"))
+
+        // ---- FIX-A: H6 silent/vibrate media context-e na ----
+        check("fixA yt silent video not silent",
+            local("youtube e silent video chalao") ==
+                CoreAction.YouTubeSearch("silent video"))
+        check("fixA vibration video ai", isAi("vibration niye video dekhao"))
+        check("fixA silent koro still", local("silent koro") ==
+            CoreAction.Volume(VolumeMode.SILENT))
+        check("fixA vibrate mode still", local("vibrate mode dao") ==
+            CoreAction.Volume(VolumeMode.VIBRATE))
+
+        // ---- FIX-A: routine naam case-insensitive ----
+        check("fixA routine save case",
+            BanglaCommandParser.parse("routine shekhao Sokal") ==
+                ParsedCommand.RoutineSave("sokal"))
+        check("fixA routine run prefix case",
+            BanglaCommandParser.parse("routine chalao Sokal") ==
+                ParsedCommand.RoutineRun("sokal"))
+        check("fixA routine run name-first case",
+            BanglaCommandParser.parse("Sokal routine chalao") ==
+                ParsedCommand.RoutineRun("sokal"))
+        check("fixA routine delete case",
+            BanglaCommandParser.parse("routine muche felo Sokal") ==
+                ParsedCommand.RoutineDelete("sokal"))
+        check("fixA routine save multiword case",
+            BanglaCommandParser.parse("routine shekhao School Jawar") ==
+                ParsedCommand.RoutineSave("school jawar"))
+        check("fixA routine run multiword case",
+            BanglaCommandParser.parse("School Jawar routine chalao") ==
+                ParsedCommand.RoutineRun("school jawar"))
+
         // ---- safety negative: sob AI, local kokhonoi na ----
         check("safety send", isAi("whatsapp-e Ma ke message pathao"))
         check("safety send bangla", isAi("মেসেজ পাঠিয়ে দাও"))
@@ -221,6 +269,228 @@ object LocalCommandSelfTest {
         check("safety youtube comment send", isAi("youtube khule comment pathao"))
         check("safety settings delete", isAi("settings khule sob data muche felo"))
         check("safety factory reset", isAi("factory reset koro"))
+
+        // ---- notun: flashlight variant ----
+        check("bati jalao", local("bati jalao") == CoreAction.Torch(true))
+        check("bati bangla nibhao", local("বাতি নিভাও") == CoreAction.Torch(false))
+        check("light on", local("light on koro") == CoreAction.Torch(true))
+        check("flash light off", local("flash light off koro") == CoreAction.Torch(false))
+        check("led jaliye dao", local("led jaliye dao") == CoreAction.Torch(true))
+        check("torch nibhiye dao", local("torch nibhiye dao") == CoreAction.Torch(false))
+        check("phone er bati", local("phone er bati jalao") == CoreAction.Torch(true))
+        check("ghorer bati ai", isAi("ghorer bati jalao"))
+        check("ghorer light bangla ai", isAi("ঘরের লাইট জ্বালাও"))
+
+        // ---- notun: brightness -> Display settings page ----
+        check("brightness baraw", local("brightness baraw") ==
+            CoreAction.OpenSettings(SettingsPage.DISPLAY))
+        check("brightness bangla komaw", local("ব্রাইটনেস কমাও") ==
+            CoreAction.OpenSettings(SettingsPage.DISPLAY))
+        check("screen er alo baraw", local("screen er alo baraw") ==
+            CoreAction.OpenSettings(SettingsPage.DISPLAY))
+        check("alo komaw brightness", local("alo komaw") ==
+            CoreAction.OpenSettings(SettingsPage.DISPLAY))
+        check("alo bangla baraw", local("আলো বাড়াও") ==
+            CoreAction.OpenSettings(SettingsPage.DISPLAY))
+        check("brightness percent page", local("brightness 50 percent koro") ==
+            CoreAction.OpenSettings(SettingsPage.DISPLAY))
+        check("alo jalao still ai", isAi("alo jalao"))
+
+        // ---- notun: reminder -> alarm label / timer ----
+        check("reminder alarm label",
+            local("sokal 7tay oshudh khete mone koriye dio") ==
+                CoreAction.SetAlarm(7, 0, "oshudh khete"))
+        check("reminder bangla",
+            local("রাত ১০টায় ওষুধ খেতে মনে করিয়ে দিও") ==
+                CoreAction.SetAlarm(22, 0, "ওষুধ খেতে"))
+        check("reminder no label", local("rat 10tay reminder dao") ==
+            CoreAction.SetAlarm(22, 0, null))
+        check("reminder relative timer", local("10 minute por mone koriye dio") ==
+            CoreAction.SetTimer(600))
+        check("reminder relative word", local("pach minute por mone koriye dio") ==
+            CoreAction.SetTimer(300))
+        check("reminder no time ai", isAi("oshudh khete mone koriye dio"))
+        check("reminder porso ai", isAi("porso sokal 7tay mone koriye dio"))
+        check("reminder send ai", isAi("sokal 7tay Ma ke message pathao mone koriye dio"))
+
+        // ---- notun: note / calculator app, lekha-hisab AI ----
+        check("note kholo", openAppName("note kholo") == "Notes")
+        check("note bangla kholo", openAppName("নোট খোলো") == "Notes")
+        check("google keep kholo", openAppName("google keep kholo") == "Notes")
+        check("note likho ai", isAi("note likho bazar list"))
+        check("likhe rakho ai", isAi("likhe rakho kal school jete hobe"))
+        check("hisab app kholo", openAppName("hisab kholo") == "Calculator")
+        check("calc kholo", openAppName("calc kholo") == "Calculator")
+        check("hisab jog ai", isAi("50 jog 30 koto"))
+        check("hisab symbol ai", isAi("৫০+৩০ কত"))
+        check("hisab bhag ai", isAi("hisab koro 100 bhag 4"))
+
+        // ---- notun: screenshot / lock / share local na, AI ----
+        check("screenshot ai", isAi("screenshot nao"))
+        check("screenshot bangla ai", isAi("স্ক্রিনশট নাও"))
+        check("screenshot share ai", isAi("screenshot share koro"))
+        check("screenshot pathao ai", isAi("screenshot ta pathiye dao"))
+        check("screen lock ai", isAi("screen lock koro"))
+        check("phone lock not dial ai", isAi("phone lock koro"))
+        check("lock bangla ai", isAi("ফোন লক করো"))
+        check("unlock ai", isAi("unlock koro"))
+        check("share ai", isAi("ei video ta share koro"))
+
+        // ---- notun: date/time/battery variant ----
+        check("info time ekhon",
+            BanglaCommandParser.parse("ekhon koyta baje") == ParsedCommand.Info(InfoKind.TIME))
+        check("info time bolo bangla",
+            BanglaCommandParser.parse("সময় বলো") == ParsedCommand.Info(InfoKind.TIME))
+        check("info time ghorite",
+            BanglaCommandParser.parse("ghorite koyta baje") == ParsedCommand.Info(InfoKind.TIME))
+        check("info date ajker",
+            BanglaCommandParser.parse("ajker tarikh ki") == ParsedCommand.Info(InfoKind.DATE))
+        check("info date bolo bangla",
+            BanglaCommandParser.parse("আজকের তারিখ বলো") == ParsedCommand.Info(InfoKind.DATE))
+        check("info battery charge ache",
+            BanglaCommandParser.parse("charge koto ache") == ParsedCommand.Info(InfoKind.BATTERY))
+        check("info battery bangla ache",
+            BanglaCommandParser.parse("ব্যাটারি কত আছে") == ParsedCommand.Info(InfoKind.BATTERY))
+        check("kalke tarikh ai", isAi("kalke tarikh koto"))
+        check("aj ki bar ai", isAi("aj ki bar"))
+
+        // ---- FIX-B (Claude review + verify): negation sob local-e ----
+        check("fixB alarm na ai", isAi("sokal 7tay alarm dao na"))
+        check("fixB torch na ai", isAi("torch on koro na"))
+        check("fixB volume na ai", isAi("volume baraw na"))
+        check("fixB home na ai", isAi("home jao na"))
+        check("fixB youtube nahin ai", isAi("youtube kholo nahin"))
+        check("fixB stop na ai", isAi("bondho koro na"))
+
+        // ---- FIX-B: duita command connector shoho local na ----
+        check("fixB two apps ai", isAi("facebook kholo ar instagram kholo"))
+        check("fixB torch volume ai", isAi("torch on koro ar volume baraw"))
+        check("fixB wifi bluetooth ai", isAi("wifi ar bluetooth settings kholo"))
+        check("fixB yt query ar ok",
+            local("youtube e gaan ar kobita search koro") ==
+                CoreAction.YouTubeSearch("gaan ar kobita"))
+
+        // ---- FIX-B: routine polite prefix ----
+        check("fixB routine save polite",
+            BanglaCommandParser.parse("please routine shekhao school") ==
+                ParsedCommand.RoutineSave("school"))
+        check("fixB routine run polite",
+            BanglaCommandParser.parse("bro routine chalao sokal") ==
+                ParsedCommand.RoutineRun("sokal"))
+        check("fixB routine delete polite",
+            BanglaCommandParser.parse("bro routine muche felo sokal") ==
+                ParsedCommand.RoutineDelete("sokal"))
+
+        // ---- FIX-B: battery proshno Info, settings na ----
+        check("fixB battery koto koro info",
+            BanglaCommandParser.parse("battery koto koro") ==
+                ParsedCommand.Info(InfoKind.BATTERY))
+        check("fixB battery koto dekhao info",
+            BanglaCommandParser.parse("battery koto dekhao") ==
+                ParsedCommand.Info(InfoKind.BATTERY))
+        check("fixB battery settings still page",
+            local("battery settings dekhao") ==
+                CoreAction.OpenSettings(SettingsPage.BATTERY))
+
+        // ---- FIX-B: dial filler / glued comma / history ----
+        check("fixB dial to filler", local("Rahim to call dao") ==
+            CoreAction.Dial("Rahim"))
+        check("fixB dial glued comma", local("bro,Rahim call dao") ==
+            CoreAction.Dial("Rahim"))
+        check("fixB missed call ai", isAi("missed call dekhao"))
+        check("fixB call history ai", isAi("call history kholo"))
+        check("fixB hey voxa dial", local("hey voxa Rahim ke call dao") ==
+            CoreAction.Dial("Rahim"))
+
+        // ---- FIX-B: araita-y, period suffix, alarm relative, timer porso ----
+        check("fixB araita bangla", local("রাতে আড়াইটায় অ্যালার্ম দাও") ==
+            CoreAction.SetAlarm(2, 30, null))
+        check("fixB sokale alarm", local("sokale 7tay alarm dao") ==
+            CoreAction.SetAlarm(7, 0, null))
+        check("fixB rate alarm", local("rate 10tay alarm dao") ==
+            CoreAction.SetAlarm(22, 0, null))
+        check("fixB dupure alarm", local("dupure 1tay alarm dao") ==
+            CoreAction.SetAlarm(13, 0, null))
+        check("fixB alarm relative timer", local("5 minute por alarm dao") ==
+            CoreAction.SetTimer(300))
+        check("fixB timer porso ai", isAi("porso 10 minute timer dao"))
+        check("fixB timer attached unit", local("10minute timer dao") ==
+            CoreAction.SetTimer(600))
+
+        // ---- FIX-B: volume bondho / bare mute / normal / silent rakho ----
+        check("fixB volume bondho mute", local("volume bondho koro") ==
+            CoreAction.Volume(VolumeMode.MUTE))
+        check("fixB mute bare", local("mute koro") ==
+            CoreAction.Volume(VolumeMode.MUTE))
+        check("fixB unmute bare", local("unmute koro") ==
+            CoreAction.Volume(VolumeMode.UNMUTE))
+        check("fixB ringtone chalu", local("ringtone chalu koro") ==
+            CoreAction.Volume(VolumeMode.NORMAL))
+        check("fixB sound normal", local("sound normal koro") ==
+            CoreAction.Volume(VolumeMode.NORMAL))
+        check("fixB silent rakho", local("phone ta silent rakho") ==
+            CoreAction.Volume(VolumeMode.SILENT))
+
+        // ---- FIX-B: light/screen baraw brightness, torch toggle na ----
+        check("fixB light baraw brightness", local("light baraw") ==
+            CoreAction.OpenSettings(SettingsPage.DISPLAY))
+        check("fixB screen baraw brightness", local("screen baraw") ==
+            CoreAction.OpenSettings(SettingsPage.DISPLAY))
+        check("fixB light on torch still", local("light on koro") ==
+            CoreAction.Torch(true))
+
+        // ---- FIX-B: suffix app naam + chalao/dekhao verb ----
+        check("fixB facebook chalao", openAppName("facebook chalao") == "Facebook")
+        check("fixB youtube chalao", openAppName("youtube chalao") == "YouTube")
+        check("fixB facebook dekhao", openAppName("facebook dekhao") == "Facebook")
+        check("fixB youtube ta bangla", openAppName("ইউটিউবটা খোলো") == "YouTube")
+        check("fixB facebook-e jao", openAppName("facebook-e jao") == "Facebook")
+        check("fixB chrome-ta kholo", openAppName("chrome-ta kholo") == "Chrome")
+        check("fixB whatsapp-e kholo", openAppName("whatsapp-e kholo") == "WhatsApp")
+        check("fixB photo dekhao gallery", openAppName("photo dekhao") == "Gallery")
+
+        // ---- FIX-B: notun app ----
+        check("fixB daraz", openAppName("daraz kholo") == "Daraz")
+        check("fixB spotify bangla", openAppName("স্পটিফাই খোলো") == "Spotify")
+        check("fixB netflix", openAppName("netflix chalao") == "Netflix")
+        check("fixB capcut", openAppName("capcut kholo") == "CapCut")
+        check("fixB chatgpt", openAppName("chatgpt kholo") == "ChatGPT")
+        check("fixB gemini", openAppName("gemini kholo") == "Gemini")
+        check("fixB weather kholo", openAppName("weather kholo") == "Weather")
+        check("fixB weather koto ai", isAi("weather koto"))
+        check("fixB prothom alo", openAppName("prothom alo kholo") == "Prothom Alo")
+
+        // ---- FIX-B: number variant / info variant / nav variant ----
+        check("fixB timer shat", local("shat minute timer dao") ==
+            CoreAction.SetTimer(3600))
+        check("fixB volume pachash", local("volume pachash percent koro") ==
+            CoreAction.Volume(VolumeMode.SET, 50))
+        check("fixB info baje koyta",
+            BanglaCommandParser.parse("baje koyta") == ParsedCommand.Info(InfoKind.TIME))
+        check("fixB info battery level",
+            BanglaCommandParser.parse("battery level koto") ==
+                ParsedCommand.Info(InfoKind.BATTERY))
+        check("fixB info kotokhon ai", isAi("somoy kotokhon lagbe"))
+        check("fixB main screen home", local("main screen e jao") == CoreAction.Home)
+        check("fixB khola apps recents", local("khola app gulo dekhao") ==
+            CoreAction.Recents)
+        check("fixB thamao stop", local("thamao") == CoreAction.Stop())
+
+        // ---- FIX-B: safety notun danger phrase ----
+        check("fixB pay kore ai", isAi("youtube kholo pay kore dao"))
+        check("fixB order ai", isAi("daraz khule order koro"))
+        check("fixB confirm ai", isAi("confirm koro"))
+        check("fixB muchhe ai", isAi("muchhe dao"))
+        check("fixB pass word ai", isAi("pass word dao"))
+
+        // Phrase count exact: ager 481 + openVerb 5 + app alias 44 +
+        // number 13 + back 2 + home 3 + stop 3 + recents 3 +
+        // notification 2 + routineList 3 + brightness 3 + time 4 +
+        // date 3 + battery 5 + settings 6 + lock 2 + calc 3 +
+        // noteWrite 2 + negation 6 = 593.
+        println("PHRASE VARIANT COUNT CHECK: ${BanglaCommandParser.phraseVariantCount()}")
+        check("phrase variant exact 593",
+            BanglaCommandParser.phraseVariantCount() == 593)
 
         // ---- routine round-trip notun action diye ----
         val routine = Routine(

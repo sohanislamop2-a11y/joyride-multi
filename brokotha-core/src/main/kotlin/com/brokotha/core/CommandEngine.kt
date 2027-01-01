@@ -33,40 +33,179 @@ class CommandEngine(
     @Volatile
     private var currentLoop: AgentLoop? = null
 
-    /** Routine replay thamano-r jonno alada flag (replay object-e stop nai). */
-    @Volatile
-    private var stopRequested: Boolean = false
-
-    /** Cholti AI loop / routine replay thamte bolo. */
-    fun requestStop() {
-        stopRequested = true
-        currentLoop?.requestStop()
+    /**
+     * H5 fix: prottek execute()-er alada stop token. Age ekta-i global
+     * stopRequested flag chilo, ar prottek execute() shurute seta false kore
+     * dito — tai cholti routine/AI thamte bola holeo, majhe arekta command
+     * ele sei stop batil hoye jeto, ar duita loop eksathe cholle
+     * requestStop() sudhu shesh-takei thamate parto. Ekhon execute()
+     * single-flight: ekta kaj cholle notun command cholbe na (sudhu "থামো"
+     * cholbe, cholti kaj-takei thamabe), ar stop sudhu oi run-er token-ei
+     * lage — porer run-e goray na.
+     */
+    private class RunToken {
+        @Volatile
+        var stopRequested: Boolean = false
     }
 
-    /** Ekta command chalao, Bangla fol ferot dao. Blocking. */
+    /** activeRun bodlano/pora ei lock-e; token-er flag nijei volatile. */
+    private val runLock = Any()
+    private var activeRun: RunToken? = null
+
+    /** Cholti AI loop / routine replay thamte bolo. Kaj na cholle kichu hoy na. */
+    fun requestStop() {
+        val (run, loop) = synchronized(runLock) { activeRun to currentLoop }
+        run?.stopRequested = true
+        loop?.requestStop()
+    }
+
+    /** Ekta command chalao, Bangla fol ferot dao. Blocking, single-flight. */
     fun execute(command: String): String {
         val trimmed = command.trim()
         if (trimmed.isEmpty()) return "কিছু শুনতে পাইনি, আবার বলুন।"
-        stopRequested = false
 
-        // Parser-e "রুটিন সেভ করো" nai, tai shekha shesh/batil age nije dhori.
-        val normalized = trimmed.lowercase().trimEnd('।', '.', '!', '?').trim()
-        if (normalized in SAVE_PHRASES) return finishRecording()
-        if (normalized in CANCEL_PHRASES && isRecording()) return cancelRecording()
-
-        return when (val parsed = BanglaCommandParser.parse(trimmed)) {
-            is ParsedCommand.Local -> runLocal(parsed.action)
-            is ParsedCommand.Info -> infoAnswer(parsed.kind)
-            is ParsedCommand.RoutineSave -> startRecording(parsed.name)
-            is ParsedCommand.RoutineRun -> runRoutine(parsed.name)
-            ParsedCommand.RoutineList -> listRoutines()
-            is ParsedCommand.RoutineDelete -> deleteRoutine(parsed.name)
-            ParsedCommand.RoutineFinish -> finishRecording()
-            ParsedCommand.RoutineCancel ->
-                if (isRecording()) cancelRecording()
-                else "ঠিক আছে, বাতিল করলাম।"
-            is ParsedCommand.NeedsAi -> runAi(parsed.task)
+        val run = RunToken()
+        val busyRun = synchronized(runLock) {
+            val current = activeRun
+            if (current == null) activeRun = run
+            current
         }
+        if (busyRun != null) {
+            // Ekta kaj cholche: notun command diye seta noshto korbo na.
+            // Sudhu stop command cholbe — setao sudhu cholti run-takei
+            // thamabe, majhe shuru howa porer run-ke na (token dhore rakhi).
+            val parsed = try {
+                BanglaCommandParser.parse(trimmed)
+            } catch (e: Exception) {
+                null
+            }
+            if (parsed is ParsedCommand.Local && parsed.action is CoreAction.Stop) {
+                busyRun.stopRequested = true
+                synchronized(runLock) {
+                    if (activeRun === busyRun) currentLoop?.requestStop()
+                }
+                // Ageo stop bolle shekha batil hoto; sei acharon rakhi.
+                if (isRecording()) cancelRecording()
+                return "ঠিক আছে, থামানোর বলা হয়েছে।"
+            }
+            return "একটা কাজ এখনো চলছে। শেষ হোক, অথবা “থামো” বলুন।"
+        }
+
+        try {
+            // Parser-e "রুটিন সেভ করো" nai, tai shekha shesh/batil age nije dhori.
+            val normalized = trimmed.lowercase().trimEnd('।', '.', '!', '?').trim()
+            if (normalized in SAVE_PHRASES) return finishRecording()
+            if (normalized in CANCEL_PHRASES && isRecording()) return cancelRecording()
+            featureHook(trimmed, run)?.let { return it }
+
+            return when (val parsed = BanglaCommandParser.parse(trimmed)) {
+                is ParsedCommand.Local -> runLocal(parsed.action)
+                is ParsedCommand.Info -> infoAnswer(parsed.kind)
+                is ParsedCommand.RoutineSave -> startRecording(parsed.name)
+                is ParsedCommand.RoutineRun -> runRoutine(parsed.name, run)
+                ParsedCommand.RoutineList -> listRoutines()
+                is ParsedCommand.RoutineDelete -> deleteRoutine(parsed.name)
+                ParsedCommand.RoutineFinish -> finishRecording()
+                ParsedCommand.RoutineCancel ->
+                    if (isRecording()) cancelRecording()
+                    else "ঠিক আছে, বাতিল করলাম।"
+                is ParsedCommand.NeedsAi -> runAi(parsed.task, run)
+            }
+        } finally {
+            synchronized(runLock) {
+                if (activeRun === run) activeRun = null
+            }
+        }
+    }
+
+    // ---- 10 feature + Operator hook (2027-01-01) ----
+    // Pure-logic feature file-gulo ekhane jora: battery/storage/update,
+    // screen Bangla, voice note, translate, WhatsApp yes-gate, YouTube.
+    // Baki plan-layer (photo/reminder/price/form/queue/saved/per-app/
+    // takeover/watch/call-note) code ready, runner wiring porer dhap.
+    private val noteStore: VoiceNoteStore by lazy {
+        VoiceNoteStore().also { store ->
+            try {
+                val f = File(appContext.filesDir, "voxa-notes.txt")
+                if (f.exists()) store.deserialize(f.readText())
+            } catch (e: Exception) { }
+        }
+    }
+
+    private fun persistNotes() {
+        try {
+            File(appContext.filesDir, "voxa-notes.txt").writeText(noteStore.serialize())
+        } catch (e: Exception) { }
+    }
+
+    private fun featureHook(command: String, run: RunToken): String? {
+        // Battery / storage / update check
+        FeatureBatteryUpdate.classify(command)?.let { kind ->
+            return when (kind) {
+                BatteryUpdateKind.BATTERY ->
+                    FeatureBatteryUpdate.batteryBangla(FeatureBatteryUpdate.readBattery(appContext))
+                BatteryUpdateKind.STORAGE -> {
+                    val s = FeatureBatteryUpdate.readStorage(appContext)
+                    if (s == null) "স্টোরেজের খবর পেলাম না।"
+                    else FeatureBatteryUpdate.storageBangla(s.first, s.second)
+                }
+                BatteryUpdateKind.UPDATE_CHECK ->
+                    FeatureBatteryUpdate.checkUpdateNow(appContext).text
+            }
+        }
+        // Screen pore Bangla bojhano (password/OTP mask feature-ei)
+        if (BanglaScreenReader.isScreenReadCommand(command)) {
+            val root = try { screenSource.read() } catch (e: Exception) { null }
+            return if (root == null) "স্ক্রিন পড়তে পারছি না। Accessibility চালু আছে কিনা দেখুন।"
+            else BanglaScreenReader.summarize(root)
+        }
+        // Voice note
+        VoiceNoteParser.parse(command)?.let { note ->
+            return when (note) {
+                is NoteCommand.Save -> {
+                    val r = noteStore.save(note.text, System.currentTimeMillis())
+                    if (r is NoteSaveResult.Saved) persistNotes()
+                    when (r) {
+                        is NoteSaveResult.Saved -> r.messageBangla
+                        is NoteSaveResult.Rejected -> r.messageBangla
+                    }
+                }
+                NoteCommand.ListAll -> noteStore.listMessageBangla()
+                is NoteCommand.Read ->
+                    noteStore.read(note.index)?.text ?: "ওই নোটটা পেলাম না।"
+                is NoteCommand.Delete -> {
+                    val gone = noteStore.delete(note.index)
+                    if (gone != null) persistNotes()
+                    if (gone == null) "ওই নোটটা পেলাম না।" else "নোট মুছে ফেললাম।"
+                }
+            }
+        }
+        // Translate: offline age, na mille server AI prompt
+        BanglaEnglishTranslator.parseCommand(command)?.let { tc ->
+            return when (val r = BanglaEnglishTranslator.translate(tc.text, tc.direction)) {
+                is TranslateResult.Offline -> r.messageBangla
+                is TranslateResult.NeedsServerAi -> runAi(r.plan.prompt, run)
+                is TranslateResult.BlockedSecret -> r.messageBangla
+                is TranslateResult.Empty -> r.messageBangla
+            }
+        }
+        // WhatsApp yes-gate + YouTube video
+        when (val r = FeatureWhatsAppYoutube.parse(command)) {
+            is WhatsAppYoutubeResult.WhatsAppPlan ->
+                return runAi(
+                    "WhatsApp-e ${r.contact}-ke ei message pathao: \"${r.message}\"। " +
+                        "Send button chapar age obosshoi amar ha nao, ha chara pathabe na।",
+                    run,
+                )
+            is WhatsAppYoutubeResult.YouTubePlan -> {
+                val search = runLocal(CoreAction.YouTubeSearch(r.query))
+                return if (r.playFirst) "$search প্রথম ভিডিওটা চালাতে চাইলে বলুন।" else search
+            }
+            is WhatsAppYoutubeResult.Ask -> return r.questionBangla
+            is WhatsAppYoutubeResult.Blocked -> return r.reasonBangla
+            WhatsAppYoutubeResult.NotMine -> Unit
+        }
+        return null
     }
 
     // ---- local command ----
@@ -251,7 +390,7 @@ class CommandEngine(
 
     // ---- routine chalano / talika / mocha ----
 
-    private fun runRoutine(name: String): String {
+    private fun runRoutine(name: String, run: RunToken): String {
         recordingBusyMessage()?.let { return it }
         val routine = synchronized(store) { store.get(name) }
             ?: return "“$name” নামে কোনো রুটিন পেলাম না। " +
@@ -263,7 +402,7 @@ class CommandEngine(
         val result = RoutineReplay.replay(
             routine = routine,
             runner = { action ->
-                if (stopRequested) false
+                if (run.stopRequested) false
                 else {
                     onStatus("${safeDescription(action)}…")
                     runner.run(action)
@@ -274,8 +413,28 @@ class CommandEngine(
                     ?.joinToString("\n") { it.label } ?: ""
             },
             confirmer = { action -> askConfirmer(action) },
+            // H4 fix: ekhonkar screen-er node diye Tap/LongPress label
+            // recheck hobe — button sore gele tar notun jaygay tap, na
+            // mille/ambiguous hole theme jabe, ar coordinate-er niche
+            // ekhon "Send/Delete" thakle SafetyGate asol label-tai dekhbe.
+            // Screen porte na parle khali list: replay andho tap na kore
+            // SCREEN_MISMATCH-e thambe.
+            screenNodes = { screenSource.read()?.flatten() ?: emptyList() },
         )
-        if (stopRequested && result.outcome == ReplayOutcome.RUN_FAILED) {
+        val stoppedByUser =
+            run.stopRequested && result.outcome == ReplayOutcome.RUN_FAILED
+        if (!stoppedByUser) {
+            // H3 fix: fol-ta hisabe rakhi + file-e persist kori, na hole
+            // RoutineStats khali theke suggestions() kokhono kichu dito na.
+            // replayAndRecord() soja daki na: seta store lock chara record
+            // kore (L7), ar user stop dileo RUN_FAILED-ke fail goneto —
+            // user-er thamano routine-er dosh na, tai stopped run hisabe
+            // rakhi na. Baki fol recordResult()-i sajay (DONE sofol,
+            // NEEDS_CONFIRMATION fail na, onnogulo fail).
+            synchronized(store) { store.recordResult(routine.name, result.outcome) }
+            persist()
+        }
+        if (stoppedByUser) {
             return "ঠিক আছে, রুটিন থামিয়ে দিলাম।"
         }
         return result.messageBangla
@@ -301,7 +460,7 @@ class CommandEngine(
 
     // ---- AI loop ----
 
-    private fun runAi(task: String): String {
+    private fun runAi(task: String, run: RunToken): String {
         if (task.isBlank()) return "কিছু বুঝতে পারলাম না, আবার বলুন।"
         recordingBusyMessage()?.let { return it }
         if (BroAccessibilityService.instance == null) return ACCESSIBILITY_MESSAGE
@@ -333,6 +492,9 @@ class CommandEngine(
             },
         )
         currentLoop = loop
+        // Loop bosano-r agei stop eshe thakle requestStop() loop-take pay
+        // nai; token dekhe ekhanei thamiye di (H5 race guard).
+        if (run.stopRequested) loop.requestStop()
         onStatus("বুঝেছি, কাজটা করছি…")
         try {
             return loop.run(task).messageBangla

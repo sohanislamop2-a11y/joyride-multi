@@ -180,7 +180,8 @@ class ServiceActionRunner(context: Context) : ActionRunner {
     }
 
     private fun setTorch(on: Boolean?): Boolean = try {
-        val manager = appContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val manager = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+            ?: return false
         val withFlash = manager.cameraIdList.filter { id ->
             manager.getCameraCharacteristics(id)
                 .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
@@ -199,7 +200,8 @@ class ServiceActionRunner(context: Context) : ActionRunner {
     }
 
     private fun volume(action: CoreAction.Volume): Boolean = try {
-        val audio = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val audio = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            ?: return false
         when (action.mode) {
             VolumeMode.UP -> audio.adjustStreamVolume(
                 AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0,
@@ -275,15 +277,33 @@ class ServiceActionRunner(context: Context) : ActionRunner {
     }
 
     private fun openApp(packageName: String): Boolean {
-        val intent = appContext.packageManager
-            .getLaunchIntentForPackage(packageName) ?: return false
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        return try {
-            appContext.startActivity(intent)
-            true
-        } catch (e: Exception) {
-            false
+        // Chaowa package na mille bikolpo (Lite/Business/OEM) try kori.
+        // Manifest <queries>-e MAIN/LAUNCHER + chena package ache, tai
+        // Android 11+ visibility-te getLaunchIntent null ashar kotha na;
+        // tao explicit MAIN/LAUNCHER intent diye ditiyo chesta rakhi.
+        for (candidate in AppLaunch.candidates(packageName)) {
+            val pm = appContext.packageManager
+            val intent = pm.getLaunchIntentForPackage(candidate)
+                ?: pm.queryIntentActivities(
+                    Intent(Intent.ACTION_MAIN)
+                        .addCategory(Intent.CATEGORY_LAUNCHER)
+                        .setPackage(candidate),
+                    0,
+                ).firstOrNull()?.activityInfo?.let { info ->
+                    Intent(Intent.ACTION_MAIN)
+                        .addCategory(Intent.CATEGORY_LAUNCHER)
+                        .setClassName(info.packageName, info.name)
+                }
+                ?: continue
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            try {
+                appContext.startActivity(intent)
+                return true
+            } catch (e: Exception) {
+                // Porer candidate try kori.
+            }
         }
+        return false
     }
 
     private fun waitMs(durationMs: Long): Boolean {

@@ -52,7 +52,9 @@ class SettingsStore(context: Context) {
      * ei id pathano hoy, binimoye token ashe.
      */
     val deviceId: String
-        get() = synchronized(prefs) {
+        // Sob instance-er jonno ek-i lock (companion) — alada instance
+        // eksathe duto UUID baniye felte parbe na.
+        get() = synchronized(LOCK) {
             val existing = prefs.getString(KEY_DEVICE_ID, null)?.trim().orEmpty()
             if (existing.isNotEmpty()) {
                 existing
@@ -95,24 +97,29 @@ class SettingsStore(context: Context) {
 
     // --- AES-GCM encrypt/decrypt, chaabi AndroidKeyStore-e ---
 
-    private fun encrypt(plain: String): String {
+    private fun encrypt(plain: String): String = synchronized(LOCK) {
+        // Chaabi banano/neya lock-e: duijon eksathe notun chaabi banale
+        // ekta arektake muche felto, ager token ar khula jeto na.
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
         val iv = cipher.iv
+        // Decrypt IV-r doirgho 12 dhore ney; onno doirgho ele chupchap
+        // noshto token na rekhe sposhto bhul janao.
+        require(iv.size == IV_BYTES) { "unexpected IV length" }
         val cipherText = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
         // IV gopon na, cipherText-er age bosiye ekshathe rakhi.
         val combined = iv + cipherText
-        return Base64.encodeToString(combined, Base64.NO_WRAP)
+        Base64.encodeToString(combined, Base64.NO_WRAP)
     }
 
-    private fun decrypt(stored: String): String {
+    private fun decrypt(stored: String): String = synchronized(LOCK) {
         val combined = Base64.decode(stored, Base64.NO_WRAP)
         require(combined.size > IV_BYTES) { "stored token too short" }
         val iv = combined.copyOfRange(0, IV_BYTES)
         val cipherText = combined.copyOfRange(IV_BYTES, combined.size)
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
-        return String(cipher.doFinal(cipherText), Charsets.UTF_8)
+        String(cipher.doFinal(cipherText), Charsets.UTF_8)
     }
 
     /** KeyStore-e chaabi thakle nao, na thakle notun banao. */
@@ -135,6 +142,7 @@ class SettingsStore(context: Context) {
     }
 
     private companion object {
+        val LOCK = Any()
         const val PREFS_NAME = "brokotha_settings"
         const val KEY_ENDPOINT = "endpoint"
         const val DEFAULT_ENDPOINT = "https://bro-ai.brokotha.workers.dev/"

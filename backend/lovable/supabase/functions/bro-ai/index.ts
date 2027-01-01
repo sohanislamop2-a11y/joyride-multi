@@ -8,7 +8,7 @@
 //
 // Secrets (Lovable/Supabase Edge Function secrets-e bosate hobe, code-e kokhono na):
 //   GEMINI_KEY_1, GEMINI_KEY_2, GEMINI_KEY_3, DEVICE_TOKEN
-//   Optional: GEMINI_MODEL (default "gemini-2.5-flash")
+//   Optional: GEMINI_MODEL (default "gemini-3.5-flash-lite")
 //
 // NOTE: Authorization-e DEVICE_TOKEN jay, Supabase JWT na. Tai ei function-er
 // verify_jwt OFF lagbe (supabase/config.toml-te:
@@ -149,7 +149,7 @@ Deno.serve(async (req: Request) => {
     ],
   });
 
-  const model = Deno.env.get("GEMINI_MODEL") || "gemini-2.5-flash";
+  const model = Deno.env.get("GEMINI_MODEL") || "gemini-3.5-flash-lite";
   const payload = JSON.stringify({
     systemInstruction: { parts: [{ text: (typeof body?.system === "string" && body.system.trim() ? body.system.slice(0, 6000) : SYSTEM) }] },
     contents,

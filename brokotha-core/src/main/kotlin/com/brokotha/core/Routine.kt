@@ -27,13 +27,40 @@ data class Routine(
 }
 
 /**
- * Naam diye routine mone rakha. Ek naam-e abar save korle purono-ta bodle jay.
+ * Ekta routine koto bar sofol/byartho hoiche — nije shekhar hisab.
+ * Beshi sofol hole suggestion-e ashe, bar bar byartho hole ashe na.
+ */
+data class RoutineStats(
+    val successCount: Int = 0,
+    val failCount: Int = 0,
+    val lastOutcome: ReplayOutcome? = null,
+    val lastRunAtMs: Long = 0L,
+) {
+    val totalRuns: Int get() = successCount + failCount
+
+    /** 0.0..1.0; ekbaro na cholle 0.0. */
+    val successRate: Double
+        get() = if (totalRuns == 0) 0.0 else successCount.toDouble() / totalRuns
+}
+
+/** Beshi use howa routine-er prostab, user-ke Banglay bolar moto kore. */
+data class RoutineSuggestion(
+    val name: String,
+    val stats: RoutineStats,
+    val messageBangla: String,
+)
+
+/**
+ * Naam diye routine mone rakha. Ek naam-e abar save korle purono-ta bodle jay
+ * (ar tar success/fail hisab-o notun kore shuru hoy, karon dhap bodleche).
  * names() save korar krome (insertion order) ashe.
  *
- * Serialize format (nijer line format, version 1):
- *   BROKOTHA-ROUTINE-V1                      <- prothom line, header
+ * Serialize format (nijer line format, version 2; version 1-o pora jay):
+ *   BROKOTHA-ROUTINE-V2                      <- prothom line, header
  *   R<TAB><name><TAB><stepCount>             <- ekta routine shuru
  *   S<TAB><hasExpect 0|1><TAB><expectText><TAB><action...>   <- prottek dhap
+ *   T<TAB><name><TAB><success><TAB><fail><TAB><lastOutcome|-><TAB><lastRunAtMs>
+ *                                            <- hisab (V2-te, sob routine-er pore)
  *
  * Action field-gulo tag diye shuru:
  *   TAP        <x> <y> <hasLabel 0|1> <label>
@@ -63,17 +90,84 @@ data class Routine(
 class RoutineStore {
 
     private val routines = LinkedHashMap<String, Routine>()
+    private val statsByName = LinkedHashMap<String, RoutineStats>()
 
     fun save(routine: Routine) {
         routines[routine.name] = routine
+        // Notun dhap mane purono hisab ar khate na.
+        statsByName.remove(routine.name)
     }
 
     fun get(name: String): Routine? = routines[name]
 
     fun names(): List<String> = routines.keys.toList()
 
-    /** Muche felle true, naam na thakle false. */
-    fun delete(name: String): Boolean = routines.remove(name) != null
+    /** Muche felle true, naam na thakle false. Hisab-o muche jay. */
+    fun delete(name: String): Boolean {
+        statsByName.remove(name)
+        return routines.remove(name) != null
+    }
+
+    /** Routine-er hisab; na thakle ba ekbaro na cholle khali hisab. */
+    fun stats(name: String): RoutineStats = statsByName[name] ?: RoutineStats()
+
+    /**
+     * Ekbar chalanor fol hisabe rakho. DONE = sofol; BLOCKED /
+     * SCREEN_MISMATCH / RUN_FAILED = byartho; NEEDS_CONFIRMATION byartho na
+     * (user "ha" bole ni, routine-er dosh na) — sudhu shesh fol-ta lekha hoy.
+     * Routine na thakle false.
+     */
+    fun recordResult(
+        name: String,
+        outcome: ReplayOutcome,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean {
+        if (name !in routines) return false
+        val old = stats(name)
+        statsByName[name] = when (outcome) {
+            ReplayOutcome.DONE -> old.copy(
+                successCount = old.successCount + 1,
+                lastOutcome = outcome, lastRunAtMs = nowMs,
+            )
+            ReplayOutcome.NEEDS_CONFIRMATION -> old.copy(
+                lastOutcome = outcome, lastRunAtMs = nowMs,
+            )
+            else -> old.copy(
+                failCount = old.failCount + 1,
+                lastOutcome = outcome, lastRunAtMs = nowMs,
+            )
+        }
+        return true
+    }
+
+    /**
+     * Beshi use howa, beshir bhag sofol routine-gulo prostab hisabe.
+     * Kompokkhe [minUses] bar choleche ar sofol-er har [minSuccessRate]
+     * ba beshi — bar bar byartho routine prostab-e ashe na.
+     * Sajano: beshi sofol age, tarpor beshi har, tarpor naam.
+     */
+    fun suggestions(
+        minUses: Int = 3,
+        minSuccessRate: Double = 0.6,
+        limit: Int = 3,
+    ): List<RoutineSuggestion> =
+        routines.keys
+            .map { name -> name to stats(name) }
+            .filter { (_, s) -> s.totalRuns >= minUses && s.successRate >= minSuccessRate }
+            .sortedWith(
+                compareByDescending<Pair<String, RoutineStats>> { it.second.successCount }
+                    .thenByDescending { it.second.successRate }
+                    .thenBy { it.first }
+            )
+            .take(limit.coerceAtLeast(0))
+            .map { (name, s) ->
+                RoutineSuggestion(
+                    name = name,
+                    stats = s,
+                    messageBangla = "“$name” রুটিনটা ${s.successCount} বার সফল হয়েছে — " +
+                        "চালিয়ে দিবো?",
+                )
+            }
 
     fun serialize(): String {
         val out = StringBuilder()
@@ -89,11 +183,24 @@ class RoutineStore {
                     .append(encodeAction(step.action)).append('\n')
             }
         }
+        // Hisab: sudhu jader kichu lekha ache. Routine muche gele hisab-o nai,
+        // tai ekhane naam sobsomoy upore thaka routine-er-i hobe.
+        for ((name, s) in statsByName) {
+            if (name !in routines) continue
+            if (s.totalRuns == 0 && s.lastOutcome == null) continue
+            out.append('T').append('\t')
+                .append(escape(name)).append('\t')
+                .append(s.successCount).append('\t')
+                .append(s.failCount).append('\t')
+                .append(s.lastOutcome?.name ?: "-").append('\t')
+                .append(s.lastRunAtMs).append('\n')
+        }
         return out.toString()
     }
 
     companion object {
-        private const val HEADER = "BROKOTHA-ROUTINE-V1"
+        private const val HEADER = "BROKOTHA-ROUTINE-V2"
+        private const val HEADER_V1 = "BROKOTHA-ROUTINE-V1"
 
         /**
          * serialize() er lekha theke store ferot. Khali lekha = khali store.
@@ -106,7 +213,14 @@ class RoutineStore {
             var i = 0
             while (i < lines.size && lines[i].isBlank()) i++
             if (i >= lines.size) return store
-            require(lines[i] == HEADER) { "Line ${i + 1}: header '$HEADER' nai" }
+            // V1 (hisab chara purono file) ar V2 duitai pora jay.
+            val isV2 = when (lines[i]) {
+                HEADER -> true
+                HEADER_V1 -> false
+                else -> throw IllegalArgumentException(
+                    "Line ${i + 1}: header '$HEADER' nai"
+                )
+            }
             i++
             while (i < lines.size) {
                 if (lines[i].isBlank()) {
@@ -114,6 +228,12 @@ class RoutineStore {
                     continue
                 }
                 val head = lines[i].split('\t')
+                if (head[0] == "T") {
+                    require(isV2) { "Line ${i + 1}: hisab (T) line V1 file-e hobe na" }
+                    decodeStats(store, head, i + 1)
+                    i++
+                    continue
+                }
                 require(head.size == 3 && head[0] == "R") {
                     "Line ${i + 1}: routine shurur line (R) asha korechilam"
                 }
@@ -212,6 +332,44 @@ class RoutineStore {
 
         // ---- decode ----
 
+        /** T line: hisab. Routine age na thakle, duplicate hole ba sonkhya bhul hole error. */
+        private fun decodeStats(store: RoutineStore, f: List<String>, lineNo: Int) {
+            require(f.size == 6) {
+                "Line $lineNo: hisab (T) line-e 6 field lagbe, ache ${f.size}"
+            }
+            val name = unescape(f[1], lineNo)
+            require(store.get(name) != null) {
+                "Line $lineNo: '$name' routine nai, kintu hisab ache"
+            }
+            require(name !in store.statsByName) {
+                "Line $lineNo: '$name' routine-er hisab duibar ache"
+            }
+            fun countAt(index: Int): Int {
+                val value = f[index].toIntOrNull()
+                    ?: throw IllegalArgumentException(
+                        "Line $lineNo: sonkhya asha korechilam, pelam '${f[index]}'"
+                    )
+                require(value >= 0) { "Line $lineNo: hisab negative hobe na: $value" }
+                return value
+            }
+            val lastOutcome = if (f[4] == "-") null
+            else ReplayOutcome.entries.firstOrNull { it.name == f[4] }
+                ?: throw IllegalArgumentException(
+                    "Line $lineNo: ochena fol '${f[4]}'"
+                )
+            val lastRunAtMs = f[5].toLongOrNull()
+                ?: throw IllegalArgumentException(
+                    "Line $lineNo: sonkhya asha korechilam, pelam '${f[5]}'"
+                )
+            require(lastRunAtMs >= 0) { "Line $lineNo: somoy negative hobe na" }
+            store.statsByName[name] = RoutineStats(
+                successCount = countAt(2),
+                failCount = countAt(3),
+                lastOutcome = lastOutcome,
+                lastRunAtMs = lastRunAtMs,
+            )
+        }
+
         private fun decodeStep(line: String, lineNo: Int): RoutineStep {
             val fields = line.split('\t')
             require(fields.size >= 4 && fields[0] == "S") {
@@ -245,7 +403,11 @@ class RoutineStore {
                 }
                 "SWIPE" -> {
                     need(6)
-                    CoreAction.Swipe(intAt(1), intAt(2), intAt(3), intAt(4), longAt(5))
+                    val duration = longAt(5)
+                    require(duration >= 0) {
+                        "Line $lineNo: SWIPE somoy negative hobe na: $duration"
+                    }
+                    CoreAction.Swipe(intAt(1), intAt(2), intAt(3), intAt(4), duration)
                 }
                 "TYPE_TEXT" -> {
                     need(4)
@@ -265,7 +427,11 @@ class RoutineStore {
                 }
                 "WAIT" -> {
                     need(2)
-                    CoreAction.Wait(longAt(1))
+                    val duration = longAt(1)
+                    require(duration >= 0) {
+                        "Line $lineNo: WAIT somoy negative hobe na: $duration"
+                    }
+                    CoreAction.Wait(duration)
                 }
                 "STOP" -> {
                     need(3)
@@ -277,11 +443,20 @@ class RoutineStore {
                 }
                 "ALARM" -> {
                     need(5)
-                    CoreAction.SetAlarm(intAt(1), intAt(2), nullable(f[3], f[4], lineNo))
+                    val hour = intAt(1)
+                    val minute = intAt(2)
+                    require(hour in 0..23 && minute in 0..59) {
+                        "Line $lineNo: ALARM somoy thik nai: $hour:$minute"
+                    }
+                    CoreAction.SetAlarm(hour, minute, nullable(f[3], f[4], lineNo))
                 }
                 "TIMER" -> {
                     need(2)
-                    CoreAction.SetTimer(intAt(1))
+                    val seconds = intAt(1)
+                    require(seconds >= 0) {
+                        "Line $lineNo: TIMER somoy negative hobe na: $seconds"
+                    }
+                    CoreAction.SetTimer(seconds)
                 }
                 "TORCH" -> {
                     need(2)
@@ -302,7 +477,8 @@ class RoutineStore {
                         ?: throw IllegalArgumentException(
                             "Line $lineNo: ochena VOLUME mode '${f[1]}'"
                         )
-                    CoreAction.Volume(mode, intAt(2).takeIf { it >= 0 })
+                    // Percent 0..100-er baire thakle simanay ano.
+                    CoreAction.Volume(mode, intAt(2).takeIf { it >= 0 }?.coerceAtMost(100))
                 }
                 "SETTINGS" -> {
                     need(2)
@@ -404,6 +580,12 @@ data class ReplayResult(
  * screenText: ekhon screen-e ja lekha ache.
  * confirmer: bipodjonok dhaper age user-ke jiggesh kore; null mane jiggesh
  * korar upay nai, tai theme jabe (NEEDS_CONFIRMATION).
+ * screenNodes: dile Tap/LongPress dhap andho coordinate-e cholbe na —
+ * label diye ekhonkar screen-e button khuje tar majhkhane tap hobe
+ * (button sore geleo thik jayga), button na mille ba duita soman mille
+ * theme jabe. Label na thakle coordinate-er niche asole tappable kichu
+ * ache kina jachai hobe, ar sei button-er naam safety gate dekhbe.
+ * Na dile purono acharon (coordinate-ei tap).
  */
 object RoutineReplay {
 
@@ -412,50 +594,85 @@ object RoutineReplay {
         runner: (CoreAction) -> Boolean,
         screenText: () -> String,
         confirmer: ((CoreAction) -> Boolean)? = null,
+        screenNodes: (() -> List<ScreenNode>)? = null,
     ): ReplayResult {
         var stepsRun = 0
         for ((index, step) in routine.steps.withIndex()) {
             val stepNo = index + 1
 
-            // 1) Safety: age gate, tarpor kaj.
-            when (SafetyGate.check(step.action, userConfirmed = false)) {
+            // 0) Screen dekhe button cheno (screenNodes dile). Vul jaygay
+            //    tap-er cheye theme jaoa bhalo.
+            var action = step.action
+            if (screenNodes != null &&
+                (action is CoreAction.Tap || action is CoreAction.LongPress)
+            ) {
+                val nodes = try {
+                    screenNodes()
+                } catch (e: Exception) {
+                    null
+                } ?: return ReplayResult(
+                    ReplayOutcome.SCREEN_MISMATCH, stepsRun,
+                    "$stepNo নম্বর ধাপের আগে স্ক্রিন পড়তে পারলাম না, " +
+                        "তাই আন্দাজে ট্যাপ করলাম না।",
+                )
+                action = when (val resolved = resolveTap(action, nodes)) {
+                    is TapResolution.Ok -> resolved.action
+                    is TapResolution.Stop -> return ReplayResult(
+                        ReplayOutcome.SCREEN_MISMATCH, stepsRun,
+                        "$stepNo নম্বর ধাপে ${resolved.messageBangla}",
+                    )
+                }
+            }
+
+            // 1) Safety: age gate, tarpor kaj. Gate shesh action-tai dekhe —
+            //    synonym diye "Send" button mile geleo ha lagbe.
+            when (SafetyGate.check(action, userConfirmed = false)) {
                 SafetyDecision.BLOCK -> return ReplayResult(
                     ReplayOutcome.BLOCKED, stepsRun,
-                    "নিরাপত্তার জন্য $stepNo নম্বর ধাপটা (${safeDescription(step.action)}) " +
+                    "নিরাপত্তার জন্য $stepNo নম্বর ধাপটা (${safeDescription(action)}) " +
                         "আটকে দিয়েছি — এটা আমি করবো না।",
                 )
                 SafetyDecision.NEED_CONFIRMATION -> {
                     val confirmed = try {
-                        confirmer?.invoke(step.action) == true
+                        confirmer?.invoke(action) == true
                     } catch (e: Exception) {
                         false
                     }
                     if (!confirmed) return ReplayResult(
                         ReplayOutcome.NEEDS_CONFIRMATION, stepsRun,
-                        "$stepNo নম্বর ধাপটা (${safeDescription(step.action)}) " +
+                        "$stepNo নম্বর ধাপটা (${safeDescription(action)}) " +
                             "বিপজ্জনক হতে পারে — আপনি “হ্যাঁ” বললে তবেই করবো।",
                     )
                     // Ha paoar poreo gate abar: gopon jinis ha bolleo hobe na.
-                    if (SafetyGate.check(step.action, userConfirmed = true) ==
+                    if (SafetyGate.check(action, userConfirmed = true) ==
                         SafetyDecision.BLOCK
                     ) return ReplayResult(
                         ReplayOutcome.BLOCKED, stepsRun,
-                        "নিরাপত্তার জন্য $stepNo নম্বর ধাপটা (${safeDescription(step.action)}) " +
+                        "নিরাপত্তার জন্য $stepNo নম্বর ধাপটা (${safeDescription(action)}) " +
                             "আটকে দিয়েছি — এটা আমি করবো না।",
                     )
                 }
                 SafetyDecision.ALLOW -> Unit
             }
 
-            // 2) Kaj chalao.
-            val ran = try {
-                runner(step.action)
+            // 2) Kaj chalao. Nirapod dhap (app khola, pichone, opekkha)
+            //    ekbar fail hole arekbar chesta — kintu Tap/TypeText na,
+            //    ordhek hoye thakle duibar tap-e ulta kaj hote pare.
+            var ran = try {
+                runner(action)
             } catch (e: Exception) {
                 false
             }
+            if (!ran && isSafeToRetry(action)) {
+                ran = try {
+                    runner(action)
+                } catch (e: Exception) {
+                    false
+                }
+            }
             if (!ran) return ReplayResult(
                 ReplayOutcome.RUN_FAILED, stepsRun,
-                "$stepNo নম্বর ধাপটা (${safeDescription(step.action)}) চালাতে পারলাম না, " +
+                "$stepNo নম্বর ধাপটা (${safeDescription(action)}) চালাতে পারলাম না, " +
                     "তাই এখানেই থামলাম।",
             )
             stepsRun++
@@ -481,10 +698,88 @@ object RoutineReplay {
         )
     }
 
+    /** replay() chaliye fol-ta store-er hisabeo rekhe dao (nije shekha). */
+    fun replayAndRecord(
+        store: RoutineStore,
+        routine: Routine,
+        runner: (CoreAction) -> Boolean,
+        screenText: () -> String,
+        confirmer: ((CoreAction) -> Boolean)? = null,
+        screenNodes: (() -> List<ScreenNode>)? = null,
+        nowMs: Long = System.currentTimeMillis(),
+    ): ReplayResult {
+        val result = replay(routine, runner, screenText, confirmer, screenNodes)
+        store.recordResult(routine.name, result.outcome, nowMs)
+        return result
+    }
+
+    private sealed interface TapResolution {
+        data class Ok(val action: CoreAction) : TapResolution
+        data class Stop(val messageBangla: String) : TapResolution
+    }
+
+    /**
+     * Tap/LongPress-ke ekhonkar screen-er ashol button-e sajao.
+     * Label thakle naam+protyashito jayga diye score match; label na thakle
+     * coordinate-er niche tappable kichu ache kina. Na mille Stop.
+     */
+    private fun resolveTap(action: CoreAction, nodes: List<ScreenNode>): TapResolution {
+        val (x, y, label) = when (action) {
+            is CoreAction.Tap -> Triple(action.x, action.y, action.label)
+            is CoreAction.LongPress -> Triple(action.x, action.y, action.label)
+            else -> return TapResolution.Ok(action)
+        }
+        fun retarget(newX: Int, newY: Int, newLabel: String?): CoreAction =
+            if (action is CoreAction.Tap) CoreAction.Tap(newX, newY, newLabel)
+            else CoreAction.LongPress(newX, newY, newLabel)
+
+        if (label.isNullOrBlank()) {
+            val under = nodes.tappableAt(x, y)
+                ?: return TapResolution.Stop(
+                    "ট্যাপের জায়গায় কোনো বাটন পেলাম না, তাই আন্দাজে ট্যাপ করলাম না।"
+                )
+            // Coordinate thik ache, kintu niche ki ache safety gate januk.
+            val underLabel = ButtonMatcher.displayLabel(under).takeIf { it.isNotEmpty() }
+            return TapResolution.Ok(retarget(x, y, underLabel))
+        }
+
+        val best = nodes.bestButtonMatch(label, nearX = x, nearY = y)
+            ?: run {
+                val strong = nodes.buttonCandidates(label, x, y)
+                    .filter { it.score >= ButtonMatcher.MIN_SCORE }
+                val ambiguous = strong.size >= 2 &&
+                    strong[0].score - strong[1].score <= ButtonMatcher.AMBIGUITY_MARGIN
+                return TapResolution.Stop(
+                    if (ambiguous) {
+                        "“$label”-এর মতো একাধিক বাটন পেলাম, কোনটা ঠিক বুঝতে " +
+                            "পারলাম না — ভুল ট্যাপ করলাম না।"
+                    } else {
+                        "স্ক্রিনে “$label” বাটনটা পেলাম না, তাই পুরনো জায়গায় " +
+                            "আন্দাজে ট্যাপ করলাম না।"
+                    }
+                )
+            }
+        val bounds = best.node.bounds
+            ?: return TapResolution.Stop(
+                "“$label” বাটনের জায়গা বুঝতে পারলাম না, তাই ট্যাপ করলাম না।"
+            )
+        // Button sore geleo tar majhkhane tap; label hobe ashol button-er,
+        // jate SafetyGate "Send"/"Delete" dekhte pay.
+        return TapResolution.Ok(retarget(bounds.centerX, bounds.centerY, best.label))
+    }
+
     /**
      * User-ke bolar moto bornona, kintu TypeText-er ashol lekha dekhano hobe na —
      * password/OTP type-er dhap atke gele sei lekha message-e fash hobe na.
      */
     private fun safeDescription(action: CoreAction): String =
         if (action is CoreAction.TypeText) "লেখা টাইপ করা" else action.banglaDescription
+
+    /** Duibar cholleo khoti nai emon dhap: fail hole ekbar retry hobe. */
+    private fun isSafeToRetry(action: CoreAction): Boolean = when (action) {
+        is CoreAction.OpenApp, is CoreAction.Wait,
+        CoreAction.Back, CoreAction.Home,
+        CoreAction.Recents, CoreAction.Notifications -> true
+        else -> false
+    }
 }

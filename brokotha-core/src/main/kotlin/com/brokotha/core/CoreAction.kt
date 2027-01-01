@@ -165,10 +165,25 @@ object SafetyGate {
         return SafetyDecision.ALLOW
     }
 
+    // Field-er naam-e egulo thaklei gopon jayga — lekha-ta shudhu sonkhya
+    // (OTP) holeo dhora porbe. Shudhu fieldHint-e dekhi, lekha-y na:
+    // "shipping" lekha-y "pin" ache bole sadharon lekha atkabe na.
+    private val secretHintPhrases = listOf(
+        "verification", "security code", "auth code", "one-time", "one time",
+        "কোড",
+    )
+    private val secretHintTokens = setOf("pin", "otp", "passcode", "password")
+
     private fun isSecret(action: CoreAction): Boolean {
         if (action !is CoreAction.TypeText) return false
         val haystack = "${action.fieldHint.orEmpty()} ${action.text}".lowercase()
-        return secretWords.any { it in haystack }
+        if (secretWords.any { it in haystack }) return true
+        val hint = action.fieldHint.orEmpty().lowercase()
+        // "Postal code"/"ZIP code" gopon na — thikana-r code type hote parbe.
+        if ("postal" in hint || "zip" in hint || "পোস্টাল" in hint) return false
+        if (secretHintPhrases.any { it in hint }) return true
+        val hintTokens = hint.split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
+        return hintTokens.any { it in secretHintTokens }
     }
 
     private fun isDangerous(action: CoreAction): Boolean {

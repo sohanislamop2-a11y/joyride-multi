@@ -15,6 +15,13 @@ fun main() {
     check("password block", SafetyGate.check(CoreAction.TypeText("1234", "Password"), userConfirmed = true) == SafetyDecision.BLOCK)
     check("otp block", SafetyGate.check(CoreAction.TypeText("9999", "OTP"), userConfirmed = true) == SafetyDecision.BLOCK)
     check("plain tap allow", SafetyGate.check(CoreAction.Tap(10, 10, "YouTube")) == SafetyDecision.ALLOW)
+    // Field-er naam "PIN"/"Verification code" hole shudhu sonkhya type-o block.
+    check("pin field block", SafetyGate.check(CoreAction.TypeText("1234", "PIN"), userConfirmed = true) == SafetyDecision.BLOCK)
+    check("verification field block", SafetyGate.check(CoreAction.TypeText("483920", "Verification"), userConfirmed = true) == SafetyDecision.BLOCK)
+    check("bangla code field block", SafetyGate.check(CoreAction.TypeText("483920", "কোড দিন"), userConfirmed = true) == SafetyDecision.BLOCK)
+    // Kintu postal code ar sadharon lekha ("shipping"-e pin ache) atkabe na.
+    check("postal code allow", SafetyGate.check(CoreAction.TypeText("1205", "Postal code")) == SafetyDecision.ALLOW)
+    check("shipping text allow", SafetyGate.check(CoreAction.TypeText("shipping address", "Note")) == SafetyDecision.ALLOW)
 
     // Screen: password mask, number diye button, fingerprint bodol dhora.
     val screen = ScreenNode(
@@ -39,6 +46,10 @@ fun main() {
     check("seed same", tap1 == tap2)
     val outsideFailed = runCatching { GesturePlanner.tap(size, GesturePoint(9999f, 10f)) }.isFailure
     check("outside point error", outsideFailed)
+
+    // Khub choto maxChars-e summary crash korbe na.
+    check("summary tiny cap", ScreenSummary.build(screen, maxChars = 5).length <= 5)
+    check("summary zero cap", ScreenSummary.build(screen, maxChars = 0).isEmpty())
 
     println("MOT PASS: $pass")
 }

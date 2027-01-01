@@ -119,18 +119,29 @@ class VoiceManager(
             offlineStopRequested = false
             listening = true
 
-            // Internet nai kintu offline model ache: online timeout-er
-            // opekkha na kore soja offline shuru.
-            if (!hasInternet() && findModelFiles() != null) {
-                startOffline(session, fallbackReason = null)
-                return@post
-            }
-            if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
-                startOffline(
-                    session,
-                    fallbackReason = "এই ফোনে অনলাইন ভয়েস চেনার সুবিধা নেই।",
+            // Route sidhanto OfflineVoicePolicy-te (test kora jay):
+            // internet nai + model ache = soja offline; online recognizer
+            // nai = offline try; na hole online age.
+            when (
+                OfflineVoicePolicy.decideStart(
+                    hasInternet = hasInternet(),
+                    modelAvailable = findModelFiles() != null,
+                    recognizerAvailable =
+                        SpeechRecognizer.isRecognitionAvailable(appContext),
                 )
-                return@post
+            ) {
+                OfflineVoicePolicy.Route.OFFLINE_NO_INTERNET -> {
+                    startOffline(session, fallbackReason = null)
+                    return@post
+                }
+                OfflineVoicePolicy.Route.OFFLINE_NO_RECOGNIZER -> {
+                    startOffline(
+                        session,
+                        fallbackReason = "এই ফোনে অনলাইন ভয়েস চেনার সুবিধা নেই।",
+                    )
+                    return@post
+                }
+                OfflineVoicePolicy.Route.ONLINE -> Unit
             }
             val active = recognizer ?: SpeechRecognizer.createSpeechRecognizer(appContext).also {
                 it.setRecognitionListener(recognitionListener)
@@ -171,6 +182,13 @@ class VoiceManager(
             recognizer?.cancel()
         }
     }
+
+    /**
+     * Offline Bangla model APK-te ache kina (additive API, UI badge-er
+     * jonno). true hole internet charao voice command cholbe; false hole
+     * network na thakle Bangla message diye likhe local command dite hobe.
+     */
+    fun isOfflineModelAvailable(): Boolean = findModelFiles() != null
 
     /** Lekha bole shonano hoy. Ager bola theme notun ta shuru hoy (QUEUE_FLUSH). */
     fun speak(text: String) {
@@ -277,17 +295,13 @@ class VoiceManager(
             when (error) {
                 // Internet/server somossa ba phone-e Bangla online nai:
                 // error na dekhiye offline model diye abar shona shuru.
-                SpeechRecognizer.ERROR_NETWORK,
-                SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
-                SpeechRecognizer.ERROR_SERVER ->
-                    startOffline(session, fallbackReason = "ইন্টারনেট সংযোগ নেই।")
-                // API 31+ constant (12 = language not supported,
-                // 13 = language unavailable) literal-e — minSdk 26
-                // Lint NewApi atkabe na.
-                12, 13 ->
+                // Network/server/language error-e OfflineVoicePolicy
+                // fallback bole — error na dekhiye offline shuru.
+                in OfflineVoicePolicy.FALLBACK_ERROR_CODES ->
                     startOffline(
                         session,
-                        fallbackReason = "এই ফোনে অনলাইনে বাংলা ভয়েস চেনা যায় না।",
+                        fallbackReason =
+                            OfflineVoicePolicy.fallbackReason(error),
                     )
                 SpeechRecognizer.ERROR_NO_MATCH ->
                     deliverError(session, "কথা বোঝা যায়নি। আবার বলুন।")
@@ -378,11 +392,9 @@ class VoiceManager(
         if (shutDown || session != sessionId || finalDelivered) return
         val model = findModelFiles()
         if (model == null) {
-            val prefix = fallbackReason?.plus(" ") ?: ""
             deliverError(
                 session,
-                prefix + "অফলাইন বাংলা মডেল পাওয়া যায়নি। " +
-                    "ইন্টারনেট চালু করে আবার বলুন, বা লিখে কমান্ড দিন।",
+                OfflineVoicePolicy.offlineUnavailableMessage(fallbackReason),
             )
             return
         }
@@ -606,3 +618,4 @@ class VoiceManager(
         const val MAX_OFFLINE_MS = 20_000L
     }
 }
+

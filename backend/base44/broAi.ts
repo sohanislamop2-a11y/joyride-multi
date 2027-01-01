@@ -1,7 +1,7 @@
 // broAi — Bangla Voice Agent backend (Base44 backend function, Deno style).
 // Secrets (Base44 dashboard-e bosate hobe, code-e kokhono na):
 //   GEMINI_KEY_1, GEMINI_KEY_2, GEMINI_KEY_3, DEVICE_TOKEN
-//   GEMINI_MODEL (optional, default "gemini-2.5-flash")
+//   GEMINI_MODEL (optional, default "gemini-3.5-flash-lite")
 // Contract: POST {task, screenText, history:[{role,text}], model:"fast"}
 //   header Authorization: Bearer <DEVICE_TOKEN>
 //   -> 200 {text, provider:"base44", usage:{promptTokens, outputTokens}}
@@ -111,7 +111,7 @@ Deno.serve(async (req: Request) => {
   if (!keys.length) {
     return fail(503, "NO_KEYS", "সার্ভারে AI চাবি বসানো নেই, একটু পর চেষ্টা করুন।");
   }
-  const model = Deno.env.get("GEMINI_MODEL") || "gemini-2.5-flash";
+  const model = Deno.env.get("GEMINI_MODEL") || "gemini-3.5-flash-lite";
   const payload = JSON.stringify({
     systemInstruction: { parts: [{ text: (typeof body?.system === "string" && body.system.trim() ? body.system.slice(0, 6000) : SYSTEM) }] },
     contents,

@@ -1,5 +1,6 @@
 package com.brokotha.core
 
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -11,9 +12,11 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.AlphaAnimation
+import android.view.animation.LinearInterpolator
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -29,9 +32,12 @@ import android.widget.TextView
  * save hoy, tai porer bar soja MainActivity khule, intro ar ashe na.
  *
  * UI prothom version-er look-e: sthir kalo background (rgb 5,5,5), majhe
- * porishkar sada Voxa voice orb, sada lekha, grey detail, sada pill button,
- * niche progress bar ar baki somoy dekha jay. Skip button dark, boro ar
- * sobsomoy upore thake, jate
+ * boro VoxaGLView (OpenGL ES 3.0 real 3D), sada lekha, grey detail, sada pill button,
+ * niche progress bar ar baki somoy dekha jay. Prothom scene-e holographic
+ * packet-er nil dot tene khulte hoy (na tanleo auto animation-e khule jay),
+ * khulle sada triangle character chokh shoho beriye "হাই, আমি Voxa!" bole.
+ * Majher ek scene-e app icon spinDeg diye ghore, baki scene-e character
+ * choto bob kore. Skip button dark, boro ar sobsomoy upore thake, jate
  * keu chaile ek chap-e beriye jete pare. Next/Back diyeo scene bodlano jay;
  * hate scene bodlale oi scene-er 15 second notun kore shuru hoy.
  */
@@ -44,7 +50,8 @@ class IntroActivity : Activity() {
 
     private lateinit var sound: SoundFx
     private lateinit var root: LinearLayout
-    private lateinit var voiceOrb: TextView
+    private lateinit var characterView: VoxaGLView
+    private lateinit var hintText: TextView
     private lateinit var sceneCountText: TextView
     private lateinit var titleText: TextView
     private lateinit var bodyText: TextView
@@ -58,6 +65,15 @@ class IntroActivity : Activity() {
     private var lastTickAt = 0L
     private var resumed = false
     private var finished = false
+
+    // Packet kholar state (scene 0): drag ba auto — jeta age 1 hobe setai khulbe.
+    private var packetOpened = false
+    private var dragOpenProgress = 0f
+    private var dragStartX = 0f
+    private var dragStartY = 0f
+    private var dragBaseProgress = 0f
+
+    private var spinAnimator: ValueAnimator? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private val ticker = object : Runnable {
@@ -77,6 +93,7 @@ class IntroActivity : Activity() {
                 showScene(sceneIndex + 1, playTap = true)
             } else {
                 updateProgress()
+                updateCharacterAnimation()
             }
             handler.postDelayed(this, TICK_MS)
         }
@@ -104,19 +121,24 @@ class IntroActivity : Activity() {
         super.onResume()
         if (finished || !::sound.isInitialized) return
         resumed = true
+        if (::characterView.isInitialized) characterView.onResume()
         lastTickAt = SystemClock.elapsedRealtime()
         handler.removeCallbacks(ticker)
         handler.postDelayed(ticker, TICK_MS)
+        if (sceneIndex == SPIN_SCENE_INDEX) startSpin()
     }
 
     override fun onPause() {
+        if (::characterView.isInitialized) characterView.onPause()
         resumed = false
         handler.removeCallbacks(ticker)
+        stopSpin()
         super.onPause()
     }
 
     override fun onDestroy() {
         handler.removeCallbacks(ticker)
+        stopSpin()
         if (::sound.isInitialized) {
             sound.introMusicStop()
             sound.release()
@@ -141,9 +163,33 @@ class IntroActivity : Activity() {
         fadeIn(titleText)
         fadeIn(bodyText)
 
-        // Voice orb placeholder: sesh scene-e shuru-r dak, bakigulo-te Voxa naam.
-        voiceOrb.text = if (sceneIndex == SCENES.lastIndex) "চলো!" else "Voxa"
-        fadeIn(voiceOrb)
+        // Character state scene onujayi: 0 packet, 1 character, 2 start (sesh scene).
+        stopSpin()
+        characterView.translationY = 0f
+        characterView.spinDeg = 0f
+        when {
+            sceneIndex == 0 -> {
+                // Packet abar bondho theke shuru: drag ba auto-te khulbe.
+                packetOpened = false
+                dragOpenProgress = 0f
+                characterView.mode = MODE_PACKET
+                characterView.openProgress = 0f
+                hintText.text = PACKET_HINT
+            }
+            sceneIndex == SCENES.lastIndex -> {
+                characterView.mode = MODE_START
+                characterView.openProgress = 1f
+                hintText.text = "তোমার বাংলা ভয়েস বন্ধু"
+            }
+            else -> {
+                characterView.mode = MODE_CHARACTER
+                characterView.openProgress = 1f
+                hintText.text = "তোমার বাংলা ভয়েস বন্ধু"
+            }
+        }
+        characterView.invalidate()
+        fadeIn(characterView)
+        if (sceneIndex == SPIN_SCENE_INDEX) startSpin()
 
         backButton.isEnabled = sceneIndex > 0
         backButton.alpha = if (sceneIndex > 0) 1f else 0.35f
@@ -165,11 +211,76 @@ class IntroActivity : Activity() {
                 "  •  চাইলে উপরের “বাদ দাও” চেপে এখনই শুরু করতে পারো"
     }
 
+    /**
+     * Proti tick-e character animation:
+     * scene 0-te packet auto khole (drag-er progress-er sathe max neya hoy,
+     * tai na tanleo 15 second-er scene-er moddhei khule jay),
+     * baki scene-e character choto bob kore (spin scene-e bob na, icon ghore).
+     */
+    private fun updateCharacterAnimation() {
+        if (!::characterView.isInitialized) return
+        if (sceneIndex == 0) {
+            if (packetOpened) return
+            val autoProgress =
+                (sceneElapsedMs.toFloat() / AUTO_OPEN_MS.toFloat()).coerceIn(0f, 1f)
+            val progress = maxOf(dragOpenProgress, autoProgress).coerceIn(0f, 1f)
+            characterView.openProgress = progress
+            characterView.invalidate()
+            if (progress >= 1f) openPacket()
+            return
+        }
+        if (sceneIndex != SPIN_SCENE_INDEX) {
+            val phase = sceneElapsedMs.toDouble() / BOB_PERIOD_MS.toDouble() * 2.0 * Math.PI
+            characterView.translationY = (Math.sin(phase) * dp(6)).toFloat()
+        }
+    }
+
+    /** Packet puropuri khullo: sada triangle character + "হাই, আমি Voxa!" */
+    private fun openPacket() {
+        if (packetOpened) return
+        packetOpened = true
+        characterView.mode = MODE_CHARACTER
+        characterView.openProgress = 1f
+        characterView.invalidate()
+        titleText.text = OPENED_TITLE
+        bodyText.text = OPENED_BODY
+        hintText.text = "খুলে গেছে! 🎉"
+        characterView.expression = VoxaCharacterView.Expression.HAPPY
+        fadeIn(titleText)
+        fadeIn(bodyText)
+        fadeIn(characterView)
+        sound.tear()
+        sound.reveal()
+    }
+
+    /** Majher scene-e app icon spinDeg diye ghore. */
+    private fun startSpin() {
+        if (spinAnimator?.isRunning == true) return
+        spinAnimator?.cancel()
+        spinAnimator = ValueAnimator.ofFloat(0f, 360f).apply {
+            duration = SPIN_DURATION_MS
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.RESTART
+            interpolator = LinearInterpolator()
+            addUpdateListener { animator ->
+                characterView.spinDeg = animator.animatedValue as Float
+                characterView.invalidate()
+            }
+            start()
+        }
+    }
+
+    private fun stopSpin() {
+        spinAnimator?.cancel()
+        spinAnimator = null
+    }
+
     /** Intro sesh / skip — intro_seen save kore MainActivity-te jao. */
     private fun finishIntro() {
         if (finished) return
         finished = true
         handler.removeCallbacks(ticker)
+        stopSpin()
         getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_INTRO_SEEN, true)
@@ -235,37 +346,70 @@ class IntroActivity : Activity() {
         )
         root.addView(topRow)
 
-        // Porishkar Voxa voice orb placeholder (prothom look: sada gol, kalo lekha).
-        val orbArea = LinearLayout(this).apply {
+        // Majhe boro Voxa character: packet / triangle character / ghora icon.
+        val characterArea = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
         }
-        voiceOrb = TextView(this).apply {
-            text = "Voxa"
-            textSize = 30f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.BLACK)
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.WHITE)
+        characterView = VoxaGLView(this).apply {
+            mode = MODE_PACKET
+            openProgress = 0f
+            spinDeg = 0f
+            contentDescription = "Voxa"
+            // Scene 0-te nil dot tene khola: drag distance-e openProgress bare.
+            setOnTouchListener { view, event ->
+                if (sceneIndex != 0 || packetOpened) {
+                    false
+                } else {
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            dragStartX = event.x
+                            dragStartY = event.y
+                            dragBaseProgress = dragOpenProgress
+                            true
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            val distance = Math.hypot(
+                                (event.x - dragStartX).toDouble(),
+                                (event.y - dragStartY).toDouble(),
+                            ).toFloat()
+                            dragOpenProgress = (dragBaseProgress +
+                                distance / dp(DRAG_OPEN_DP).toFloat()).coerceIn(0f, 1f)
+                            // Auto progress-er niche nambe na.
+                            val autoProgress =
+                                (sceneElapsedMs.toFloat() / AUTO_OPEN_MS.toFloat())
+                                    .coerceIn(0f, 1f)
+                            val progress = maxOf(dragOpenProgress, autoProgress)
+                            openProgress = progress
+                            invalidate()
+                            if (progress >= 1f) openPacket()
+                            true
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                            view.performClick()
+                            true
+                        }
+                        else -> false
+                    }
+                }
             }
         }
-        orbArea.addView(
-            voiceOrb,
-            LinearLayout.LayoutParams(dp(150), dp(150)),
+        characterArea.addView(
+            characterView,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(430)),
         )
-        val orbCaption = TextView(this).apply {
-            text = "তোমার বাংলা ভয়েস বন্ধু"
-            textSize = 14f
-            setTextColor(MUTED)
+        hintText = TextView(this).apply {
+            text = PACKET_HINT
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(INK)
             gravity = Gravity.CENTER
-            setPadding(0, dp(12), 0, 0)
+            setPadding(0, dp(10), 0, 0)
         }
-        orbArea.addView(orbCaption)
+        characterArea.addView(hintText)
         root.addView(
-            orbArea,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(210)),
+            characterArea,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
 
         titleText = TextView(this).apply {
@@ -374,16 +518,40 @@ class IntroActivity : Activity() {
 
         /** Proti scene 15 second; 14 scene x 15 = 210 second = 3 minute 30 second. */
         const val SCENE_MS = 15_000L
-        const val TICK_MS = 250L
+        const val TICK_MS = 50L
+
+        // VoxaCharacterView mode.
+        const val MODE_PACKET = 0
+        const val MODE_CHARACTER = 1
+        const val MODE_START = 2
+
+        const val PACKET_HINT = "নীল ডটটা টেনে খোলো — না টানলেও নিজে খুলবে"
+        const val OPENED_TITLE = "হাই, আমি Voxa!"
+        const val OPENED_BODY =
+            "আসসালামু আলাইকুম! আমি Voxa — তোমার বাংলা ভয়েস বন্ধু।\n\n" +
+                "প্যাকেট থেকে বেরিয়ে এলাম! তুমি বাংলায় বলবে, " +
+                "আমি শুনে ফোনে কাজটা করে দেবো।\n\n" +
+                "এই পরিচিতিটা মোট সাড়ে তিন মিনিটের। চাইলে যেকোনো সময় " +
+                "উপরের “বাদ দাও” বোতাম চেপে সরাসরি শুরু করতে পারো।"
+
+        /** Na tanleo packet 12 second-e auto khule jay; baki 3s character dekha jay. */
+        const val AUTO_OPEN_MS = 12_000L
+        /** Kototuku drag (dp) korle packet puropuri khulbe. */
+        const val DRAG_OPEN_DP = 200
+
+        /** Majher scene (3rd, icon porichoy) — ekhane app icon ghore. */
+        const val SPIN_SCENE_INDEX = 2
+        const val SPIN_DURATION_MS = 3_600L
+        const val BOB_PERIOD_MS = 1_600L
         // Getter, karon SCENES niche declare kora — age initialize hole NPE hoto.
         val TOTAL_MS: Long get() = SCENE_MS * SCENES.size
 
         val SCENES = listOf(
             Scene(
-                title = "Voxa-তে স্বাগতম!",
-                body = "আসসালামু আলাইকুম! আমি Voxa — তোমার বাংলা ভয়েস বন্ধু।\n\n" +
-                    "মাঝখানের সাদা গোল চিহ্নটাই আমার ভয়েস পরিচয়। " +
-                    "তুমি বাংলায় বলবে, আমি শুনে ফোনে কাজটা করে দেবো।\n\n" +
+                title = "একটা প্যাকেট এসেছে!",
+                body = "মাঝখানে একটা holographic প্যাকেট — ভেতরে কে আছে জানো?\n\n" +
+                    "নীল ডটটা টেনে খোলো। না টানলেও চিন্তা নেই, " +
+                    "প্যাকেটটা নিজে নিজেই খুলে যাবে।\n\n" +
                     "এই পরিচিতিটা মোট সাড়ে তিন মিনিটের। চাইলে যেকোনো সময় " +
                     "উপরের “বাদ দাও” বোতাম চেপে সরাসরি শুরু করতে পারো।",
             ),
@@ -397,9 +565,9 @@ class IntroActivity : Activity() {
                     "আমি বাংলাতেই উত্তর দেবো, আর কাজটা করে দেখাবো।",
             ),
             Scene(
-                title = "Voxa-র ভয়েস চিহ্ন",
-                body = "মাঝখানের সাদা গোল চিহ্নটা Voxa-র ভয়েস পরিচয় — " +
-                    "পরিষ্কার আর সহজ, যাতে এক নজরেই চিনতে পারো।\n\n" +
+                title = "Voxa-র আইকন ঘুরছে!",
+                body = "দেখো, মাঝখানে Voxa-র সাদা triangle character-টাই " +
+                    "অ্যাপের আইকন হয়ে ঘুরছে — এক নজরেই চিনতে পারবে।\n\n" +
                     "মূল স্ক্রিনে মাইক বোতামে চাপ দিয়ে বাংলায় বললেই " +
                     "আমি শুনবো, উত্তর দেবো, আর কাজটা করে দেখাবো।\n\n" +
                     "কিছু বুঝতে না পারলে আমি পরিষ্কার করে আবার জিজ্ঞেস করবো।",

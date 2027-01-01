@@ -5,6 +5,9 @@ package com.brokotha.core
 // tai kaj fast hoy. Na bujhle NeedsAi — boro kaj AI-er kache jabe.
 // Safety: send / pay / delete / password / OTP kokhonoi local na,
 // segulo sobsomoy AI-er kache jabe (sekhane yes-gate ache).
+// Screenshot / lock screen / hisab-er uttor / note-e lekha: egulor local
+// action (CoreAction) ekhono nai, tai vul action na diye AI-te jay.
+// CoreAction + runner jog hole tokhon local hobe. Screenshot share-o AI.
 // Pure Kotlin, Android dependency nai.
 
 sealed interface ParsedCommand {
@@ -79,15 +82,22 @@ object BanglaCommandParser {
         AppAlias(listOf("টেলিগ্রাম", "telegram"), "org.telegram.messenger", "Telegram"),
         AppAlias(listOf("ইমো", "imo"), "com.imo.android.imoim", "imo"),
         AppAlias(
-            listOf("গ্যালারি", "gallery", "ছবি", "photos", "ফটো"),
+            listOf("গ্যালারি", "gallery", "ছবি", "photos", "ফটো", "photo"),
             "com.vivo.gallery",
             "Gallery",
         ),
         AppAlias(listOf("ঘড়ি", "clock", "alarm app", "অ্যালার্ম অ্যাপ"), "com.android.deskclock", "Clock"),
         AppAlias(
-            listOf("ক্যালকুলেটর", "calculator", "হিসাব"),
+            listOf("ক্যালকুলেটর", "calculator", "হিসাব", "hisab", "calc"),
             "com.android.calculator2",
             "Calculator",
+        ),
+        // Note app khola local; note-e lekha local na (lekha hariye jabe),
+        // tai "note likho X" niche AI-te pathano hoy.
+        AppAlias(
+            listOf("নোট", "নোটস", "note", "notes", "google keep", "keep notes"),
+            "com.google.android.keep",
+            "Notes",
         ),
         AppAlias(listOf("ক্যালেন্ডার", "calendar"), "com.google.android.calendar", "Calendar"),
         AppAlias(listOf("ফাইল", "files", "file manager", "ফাইল ম্যানেজার"), "com.google.android.documentsui", "Files"),
@@ -103,6 +113,32 @@ object BanglaCommandParser {
         ),
         AppAlias(listOf("কন্টাক্ট", "contacts", "contact"), "com.google.android.contacts", "Contacts"),
         AppAlias(listOf("ড্রাইভ", "drive", "google drive"), "com.google.android.apps.docs", "Drive"),
+        // Notun chena app (package na mille runner bikolpo try kore).
+        AppAlias(listOf("দারাজ", "daraz"), "com.daraz.android", "Daraz"),
+        AppAlias(listOf("স্পটিফাই", "spotify"), "com.spotify.music", "Spotify"),
+        AppAlias(listOf("নেটফ্লিক্স", "netflix"), "com.netflix.mediaclient", "Netflix"),
+        AppAlias(listOf("ভাইবার", "viber"), "com.viber.voip", "Viber"),
+        AppAlias(listOf("স্ন্যাপচ্যাট", "snapchat", "snap"), "com.snapchat.android", "Snapchat"),
+        AppAlias(listOf("জুম", "zoom"), "us.zoom.videomeetings", "Zoom"),
+        AppAlias(listOf("মিট", "google meet", "meet"), "com.google.android.apps.meetings", "Meet"),
+        AppAlias(listOf("ক্যাপকাট", "capcut"), "com.lemon.lvoverseas", "CapCut"),
+        AppAlias(listOf("ক্যানভা", "canva"), "com.canva.editor", "Canva"),
+        AppAlias(listOf("চ্যাটজিপিটি", "chatgpt", "chat gpt"), "com.openai.chatgpt", "ChatGPT"),
+        AppAlias(listOf("জেমিনি", "gemini"), "com.google.android.apps.bard", "Gemini"),
+        AppAlias(listOf("আবহাওয়া", "weather"), "com.google.android.apps.weather", "Weather"),
+        AppAlias(listOf("কম্পাস", "compass"), "com.vivo.compass", "Compass"),
+        AppAlias(
+            listOf("রেকর্ডার", "recorder", "voice recorder"),
+            "com.android.soundrecorder",
+            "Recorder",
+        ),
+        AppAlias(listOf("মাইজিপি", "mygp"), "com.portonics.mygp", "MyGP"),
+        AppAlias(listOf("ফুডপান্ডা", "foodpanda"), "com.global.foodpanda.android", "Foodpanda"),
+        AppAlias(listOf("উবার", "uber"), "com.ubercab", "Uber"),
+        // "সহজ" mane easy-o hoy, tai sudhu Roman naam.
+        AppAlias(listOf("shohoz"), "com.shohoz.rides", "Shohoz"),
+        AppAlias(listOf("বিক্রয়", "bikroy"), "com.bikroy", "Bikroy"),
+        AppAlias(listOf("প্রথম আলো", "prothom alo"), "com.mcc.prothomalo", "Prothom Alo"),
     )
 
     // App kholar kotha: "X খোলো", "X kholo", "open X", "X e jao".
@@ -111,6 +147,7 @@ object BanglaCommandParser {
         "kholo", "khulo", "khulun", "khule", "open", "start",
         "চালু", "চালু করো", "chalu", "chalu koro",
         "ঢুকো", "dhuko", "যাও", "jao",
+        "চালাও", "chalao", "chalau", "দেখাও", "dekhao",
     )
 
     private val backPhrases = listOf(
@@ -118,23 +155,28 @@ object BanglaCommandParser {
         "আগের পেজে যাও", "আগের পৃষ্ঠায় যাও", "back jao", "back dao", "back koro",
         "pechone jao", "pichone jao", "pechone firo", "ager page e jao",
         "পেছনে", "পিছনে", "ব্যাক", "back", "pechone", "pichone",
+        "আগের পেজে ফিরো", "ager page e firo",
     )
     private val homePhrases = listOf(
         "হোমে যাও", "হোম স্ক্রিনে যাও", "হোম স্ক্রিনে ফিরে যাও", "হোমে ফিরো",
         "home jao", "home screen e jao", "home e jao", "home firo",
-        "হোম", "হোমে", "home",
+        "হোম", "হোমে", "home", "main screen e jao", "মেইন স্ক্রিনে যাও",
+        "prothom screen e jao",
     )
     private val stopPhrases = listOf(
         "কাজ থামাও", "কাজ বন্ধ করো", "থামো", "থাম", "থামুন", "থামাও", "বন্ধ করো",
         "stop", "thamo", "tham", "thamun", "kaj thamao", "kaj bondho koro", "bondho koro",
+        "thamao", "থামিয়ে দাও", "thamiye dao",
     )
     private val recentsPhrases = listOf(
         "রিসেন্ট অ্যাপ", "রিসেন্ট অ্যাপগুলো", "সাম্প্রতিক অ্যাপ", "recent apps", "recent app",
         "recents", "recent dekhao", "রিসেন্ট দেখাও",
+        "khola app gulo dekhao", "খোলা অ্যাপগুলো দেখাও", "khola apps",
     )
     private val notificationPhrases = listOf(
         "নোটিফিকেশন দেখাও", "নোটিফিকেশন খোলো", "notification dekhao",
         "notification kholo", "notifications", "নোটিফিকেশন",
+        "notification namaw", "নোটিফিকেশন নামাও",
     )
 
     private val routineSavePrefixes = listOf(
@@ -153,6 +195,7 @@ object BanglaCommandParser {
         "রুটিনের তালিকা", "রুটিন তালিকা", "রুটিনগুলো দেখাও", "কী কী রুটিন আছে",
         "কি কি রুটিন আছে", "routine list", "routiner talika", "routine er talika",
         "routine talika", "routine gulo dekhao", "ki ki routine ache",
+        "ki ki routine", "কী কী রুটিন", "routine gulo ki ki",
     )
     private val routineFinishPhrases = setOf(
         "রুটিন সেভ করো", "রুটিন সেভ", "সেভ করো", "রুটিন শেখা শেষ", "শেখা শেষ",
@@ -167,15 +210,32 @@ object BanglaCommandParser {
     private val dangerPhrases = listOf(
         "পাঠাও", "পাঠান", "পাঠিয়ে দাও", "পাঠিয়ে", "pathao", "pathan", "pathiye",
         "send koro", "send dao", "send",
+        // Share-o pathanor motoi: screenshot share local na, AI yes-gate.
+        // Bare "share" na — ota "share sat" (সাড়ে সাত) alarm-eo thake.
+        "শেয়ার করো", "শেয়ার দাও", "share koro", "share dao", "share kore",
         "পেমেন্ট", "payment", "pay koro", "pay dao",
         "ডিলিট", "delete", "মুছে ফেলো", "মুছে দাও", "muche felo", "muche dao",
         "পাসওয়ার্ড", "password", "পাসকোড", "passcode",
         "ওটিপি", "otp", "পিন কোড", "pin code", "গোপন কোড",
         "ফ্যাক্টরি রিসেট", "factory reset", "সব ডাটা মুছো", "sob data muche",
+        // "pay kore dao"-te "pay koro/dao" pasapasi nai, tai alada.
+        "pay kore", "taka dao", "টাকা দাও",
+        "confirm koro", "confirm dao", "কনফার্ম করো",
+        "order koro", "order dao", "অর্ডার করো", "kine dao", "কিনে দাও",
+        "transfer koro", "ট্রান্সফার", "recharge koro", "রিচার্জ করো",
+        "muchhe dao", "muchhe felo", "মুছো", "mucho", "pass word",
+    )
+
+    // Na-bodhk kotha: "alarm dao na" mane alarm dio na — local action
+    // cholbe na, AI bujhbe. Routine naam-er pore check hoy (naam-e "na"
+    // thakle routine-i hobe).
+    private val negationWords = listOf(
+        "na", "না", "nahin", "nahi", "not", "নাহ",
     )
 
     private val politePrefixes = listOf(
         "দয়া করে", "প্লিজ", "please", "ভাই", "ব্রো", "bro", "voxa", "ভক্সা", "শোনো", "shono",
+        "hey", "hi", "hello", "হ্যালো",
     )
 
     // Bangla + Roman number shobdo (alarm/timer/volume-er jonno).
@@ -196,30 +256,106 @@ object BanglaCommandParser {
         "baish" to 22, "teish" to 23, "chobbish" to 24, "pochish" to 25,
         "trish" to 30, "tris" to 30, "chollish" to 40, "ponchash" to 50,
         "sottor" to 70, "ashi" to 80, "nobboi" to 90, "eksho" to 100,
+        "shat" to 60, "pachash" to 50, "panchash" to 50,
+        "chhabbish" to 26, "sataish" to 27, "atash" to 28, "untirish" to 29,
+        "shottor" to 70, "nobboy" to 90, "duisho" to 200, "tinsho" to 300,
+        "দুইশো" to 200, "তিনশো" to 300,
     )
 
-    private val torchWords = listOf("টর্চ", "torch", "flashlight", "ফ্ল্যাশলাইট", "flash")
+    private val torchWords = listOf(
+        "টর্চ", "torch", "flashlight", "ফ্ল্যাশলাইট", "flash",
+        "বাতি", "bati", "লাইট", "light", "এলইডি", "led",
+        "flash light", "torch light", "টর্চলাইট", "মোবাইলের বাতি", "phone er bati",
+    )
     private val onWords = listOf(
         "জ্বালাও", "জালাও", "চালু", "অন", "on", "jalao", "chalu", "kholo", "খোলো",
+        "জ্বালিয়ে", "jaliye", "লাগাও", "lagao", "জ্বালা", "jala",
     )
     private val offWords = listOf(
         "নিভাও", "বন্ধ", "অফ", "off", "nibhao", "bondho", "nivao",
+        "নিভিয়ে", "nibhiye", "নিভা", "nibha",
     )
 
     private val volumeWords = listOf(
         "ভলিউম", "volume", "শব্দ", "shobdo", "আওয়াজ", "awaz", "sound", "সাউন্ড",
     )
 
+    // Brightness: sorasori set korar local action nai, tai Display
+    // settings page khule dey (slider user tanbe) — Wi-Fi page-er motoi.
+    // Sudhu "আলো/alo" + baraw/komaw hole brightness; "alo jalao" ambiguous
+    // (torch na ghorer alo) bole AI-tei thake.
+    private val brightnessWords = listOf(
+        "ব্রাইটনেস", "brightness", "স্ক্রিনের আলো", "screen er alo",
+        "screen-er alo", "ডিসপ্লের আলো", "display er alo",
+        "light", "screen", "স্ক্রিন", "আলো", "alo",
+    )
+
+    // Reminder: ghori-r somoy hole SetAlarm (label shoho), "X minute por"
+    // hole SetTimer. Somoy na thakle AI (somoy baniye deoa hobe na).
+    private val reminderWords = listOf(
+        "মনে করিয়ে দিও", "মনে করিয়ে দাও", "মনে করিয়ে", "মনে করাও", "মনে করা",
+        "mone koriye dio", "mone koriye dao", "mone koriye", "mone korao",
+        "mone koro", "রিমাইন্ডার", "reminder", "remind",
+    )
+
+    // Egulo local action na thakay AI-te jabe — kintu age dhora hoy jate
+    // vul local action na hoy (jemon "phone lock koro" dial hoye jawa).
+    private val screenshotWords = listOf(
+        "স্ক্রিনশট", "screenshot", "screen shot", "স্ক্রিন শট",
+    )
+    private val lockPhrases = listOf(
+        "স্ক্রিন লক", "screen lock", "ফোন লক", "phone lock", "লক করো",
+        "lock koro", "লক করে দাও", "lock kore dao", "আনলক", "unlock",
+        "lock kore rakho", "লক করে রাখো",
+    )
+    // Hisab-er expression ("50 jog 30 koto"): uttor deoar local action
+    // nai, calculator app khulle expression hariye jabe — tai AI.
+    private val calcOpWords = listOf(
+        "যোগ", "jog", "বিয়োগ", "biyog", "গুণ", "gun", "ভাগ", "bhag",
+        "plus", "minus", "multiply", "divide", "যোগফল", "jogfol", "বিয়োগফল",
+    )
+    private val noteWritePhrases = listOf(
+        "নোট লিখো", "note likho", "নোটে লিখো", "note e likho",
+        "নোট লেখো", "note lekho", "লিখে রাখো", "likhe rakho",
+        "note e lekho", "নোটে লেখো",
+    )
+
+    private val timeInfoPhrases = listOf(
+        "কয়টা বাজে", "কয়টা বাজে", "সময় কত", "koyta baje", "shomoy koto",
+        "somoy koto", "time koto", "এখন কয়টা",
+        "এখন কয়টা বাজে", "ekhon koyta baje", "সময় বলো", "somoy bolo",
+        "time bolo", "ঘড়িতে কয়টা", "ghorite koyta", "কয়টা বাজলো",
+        "koyta bajlo", "এখন সময় কত", "ekhon somoy koto",
+        "baje koyta", "বাজে কয়টা", "time ki", "এখন সময় কী",
+    )
+    private val dateInfoPhrases = listOf(
+        "তারিখ কত", "আজকে তারিখ", "আজ তারিখ", "tarikh koto", "ajke tarikh",
+        "date koto", "আজকে কত তারিখ",
+        "আজকের তারিখ", "ajker tarikh", "আজকে কী তারিখ", "ajke ki tarikh",
+        "তারিখ বলো", "tarikh bolo", "date bolo", "আজকের ডেট", "ajker date",
+        "কত তারিখ আজকে", "koto tarikh ajke",
+        "tarikh ki ajke", "আজ কত তারিখ", "aj koto tarikh",
+    )
+    private val batteryInfoPhrases = listOf(
+        "ব্যাটারি কত", "battery koto", "চার্জ কত", "charge koto",
+        "ব্যাটারি পারসেন্ট", "battery percent",
+        "ব্যাটারি চার্জ কত", "battery charge koto", "চার্জ কত আছে",
+        "charge koto ache", "ব্যাটারি কত আছে", "battery koto ache",
+        "কত পারসেন্ট চার্জ", "koto percent charge",
+        "battery level koto", "ব্যাটারি লেভেল কত", "charge level koto",
+        "battery level", "ব্যাটারি লেভেল",
+    )
+
     private val settingsPages: List<Pair<SettingsPage, List<String>>> = listOf(
-        SettingsPage.WIFI to listOf("ওয়াইফাই", "ওয়াই-ফাই", "wifi", "wi-fi"),
+        SettingsPage.WIFI to listOf("ওয়াইফাই", "ওয়াই-ফাই", "wifi", "wi-fi", "ওয়াই ফাই"),
         SettingsPage.BLUETOOTH to listOf("ব্লুটুথ", "bluetooth"),
         SettingsPage.DISPLAY to listOf("ডিসপ্লে", "display", "brightness", "ব্রাইটনেস"),
-        SettingsPage.BATTERY to listOf("ব্যাটারি", "battery"),
+        SettingsPage.BATTERY to listOf("ব্যাটারি", "battery", "charge settings"),
         SettingsPage.DATA to listOf("মোবাইল ডাটা", "mobile data", "ডাটা", "data"),
         SettingsPage.AIRPLANE to listOf("এয়ারপ্লেন", "airplane", "flight mode", "ফ্লাইট মোড"),
         SettingsPage.LOCATION to listOf("লোকেশন", "location", "জিপিএস", "gps"),
-        SettingsPage.SOUND to listOf("সাউন্ড", "sound"),
-        SettingsPage.APPS to listOf("অ্যাপ সেটিংস", "app settings"),
+        SettingsPage.SOUND to listOf("সাউন্ড", "sound", "ringtone", "রিংটোন"),
+        SettingsPage.APPS to listOf("অ্যাপ সেটিংস", "app settings", "apps settings", "অ্যাপস সেটিংস"),
         SettingsPage.LANGUAGE to listOf("ভাষা", "language", "locale"),
     )
 
@@ -232,7 +368,11 @@ object BanglaCommandParser {
             routineDeletePrefixes.size + routineListPhrases.size +
             routineFinishPhrases.size + routineCancelPhrases.size +
             numberWords.size + torchWords.size + onWords.size + offWords.size +
-            volumeWords.size + settingsPages.sumOf { it.second.size }
+            volumeWords.size + settingsPages.sumOf { it.second.size } +
+            brightnessWords.size + reminderWords.size + screenshotWords.size +
+            lockPhrases.size + calcOpWords.size + noteWritePhrases.size +
+            timeInfoPhrases.size + dateInfoPhrases.size + batteryInfoPhrases.size +
+            negationWords.size
 
     fun parse(raw: String): ParsedCommand {
         val trimmed = raw.trim()
@@ -245,7 +385,14 @@ object BanglaCommandParser {
         // Polite shuru ("please", "bro") bad diye asol command.
         val normalized = stripPolite(normalizedAll)
         val tokens = tokenize(normalized)
-        val spacedTokens = tokenize(spaced)
+        // H1/H2 fix: spacedTokens tokens-er sathe index-aligned thakte hobe.
+        // Age spaced-e polite prefix ("bro"/"please") theke jeto bole index
+        // sore giye Dial("bro") / YouTubeSearch("e") hoto. Tai ekhane-o
+        // polite token-gulo bad, ar ":" space kore tokenize (normalize-o
+        // ":"-ke space kore, na hole ":" token index soriye dey). Case ar
+        // Bangla digit asol lekha thekei thake (naam/query-r jonno).
+        val politeTokenCount = tokenize(normalizedAll).size - tokens.size
+        val spacedTokens = tokenize(spaced.replace(':', ' ')).drop(politeTokenCount)
         if (tokens.isEmpty()) return ParsedCommand.NeedsAi(trimmed)
 
         // 1) Routine save shesh / batil (exact phrase).
@@ -257,27 +404,48 @@ object BanglaCommandParser {
         if (routineListPhrases.any { it in normalized }) {
             return ParsedCommand.RoutineList
         }
-        extractAfterPrefix(spaced, normalizedAll, routineSavePrefixes)?.let { name ->
+        // Routine naam case-insensitive (M1): save/run/delete sob path-e
+        // ek-i routineKey, na hole "Sokal" save kore "sokal" chalale
+        // RoutineStore-er exact match-e pabe na.
+        // Polite shuru ("bro routine shekhao X") bad deoa normalized diye
+        // khujte hobe, na hole prefix shuru-te mile na. Naam asol case-e
+        // spacedTokens theke (index-aligned).
+        extractAfterPrefix(spacedTokens.joinToString(" "), normalized, routineSavePrefixes)?.let { name ->
             return if (name.isEmpty()) ParsedCommand.NeedsAi(trimmed)
-            else ParsedCommand.RoutineSave(name)
+            else ParsedCommand.RoutineSave(routineKey(name))
         }
-        extractAfterPrefix(spaced, normalizedAll, routineRunPrefixes)?.let { name ->
+        extractAfterPrefix(spacedTokens.joinToString(" "), normalized, routineRunPrefixes)?.let { name ->
             return if (name.isEmpty()) ParsedCommand.NeedsAi(trimmed)
-            else ParsedCommand.RoutineRun(name)
+            else ParsedCommand.RoutineRun(routineKey(name))
         }
-        extractAfterPrefix(spaced, normalizedAll, routineDeletePrefixes)?.let { name ->
+        extractAfterPrefix(spacedTokens.joinToString(" "), normalized, routineDeletePrefixes)?.let { name ->
             return if (name.isEmpty()) ParsedCommand.NeedsAi(trimmed)
-            else ParsedCommand.RoutineDelete(name)
+            else ParsedCommand.RoutineDelete(routineKey(name))
         }
         routineNameBefore(normalized, listOf("রুটিনটা চালাও", "রুটিন চালাও", "routine ta chalao", "routine chalao"))?.let {
-            return ParsedCommand.RoutineRun(it)
+            return ParsedCommand.RoutineRun(routineKey(it))
         }
         routineNameBefore(normalized, listOf("রুটিনটা মুছে ফেলো", "রুটিন মুছে ফেলো", "routine ta muche felo", "routine muche felo"))?.let {
-            return ParsedCommand.RoutineDelete(it)
+            return ParsedCommand.RoutineDelete(routineKey(it))
         }
 
-        // 3) Safety scan: send/pay/delete/password/OTP local kokhonoi na.
+        // 3) Safety scan: send/pay/delete/password/OTP/share local na.
         if (dangerPhrases.any { containsPhrase(tokens, it) }) {
+            return ParsedCommand.NeedsAi(trimmed)
+        }
+
+        // 3b) Local action ekhono nai: screenshot, lock/unlock, note-e
+        //     lekha, hisab-er expression — AI-te jabe, vul local na.
+        if (screenshotWords.any { containsPhrase(tokens, it) } ||
+            lockPhrases.any { containsPhrase(tokens, it) } ||
+            noteWritePhrases.any { containsPhrase(tokens, it) } ||
+            isCalcExpression(tokens, normalized)
+        ) {
+            return ParsedCommand.NeedsAi(trimmed)
+        }
+
+        // 3c) Na-bodhk: "torch on koro na" / "alarm dao nahin" local na.
+        if (tokens.any { it in negationWords }) {
             return ParsedCommand.NeedsAi(trimmed)
         }
 
@@ -290,14 +458,30 @@ object BanglaCommandParser {
             return ParsedCommand.Local(CoreAction.Stop())
         }
 
-        // 6) Torch / volume / alarm / timer.
+        // 6) Torch / volume / brightness / reminder / alarm / timer.
         parseTorch(tokens)?.let { return ParsedCommand.Local(it) }
         parseVolume(tokens, normalized)?.let { return ParsedCommand.Local(it) }
+        parseBrightness(tokens)?.let { return ParsedCommand.Local(it) }
+        if (reminderWords.any { containsPhrase(tokens, it) }) {
+            parseReminder(tokens)?.let { return ParsedCommand.Local(it) }
+            return ParsedCommand.NeedsAi(trimmed)
+        }
         if (isAlarmCommand(tokens)) {
+            // "5 minute por alarm dao" ghori-r somoy na, timer.
+            if (tokens.any { it in setOf("পর", "পরে", "por", "pore") }) {
+                parseTimer(tokens)?.let { return ParsedCommand.Local(it) }
+            }
             parseAlarm(tokens)?.let { return ParsedCommand.Local(it) }
             return ParsedCommand.NeedsAi(trimmed)
         }
         if (isTimerCommand(tokens)) {
+            // Timer ekhon theke chole; kalke/porso-r timer local na.
+            if (tokens.any {
+                    it in setOf("কালকে", "আগামীকাল", "পরশু", "kalke", "porso", "porshu")
+                }
+            ) {
+                return ParsedCommand.NeedsAi(trimmed)
+            }
             parseTimer(tokens)?.let { return ParsedCommand.Local(it) }
             return ParsedCommand.NeedsAi(trimmed)
         }
@@ -314,7 +498,7 @@ object BanglaCommandParser {
         parseDial(tokens, spacedTokens)?.let { return ParsedCommand.Local(it) }
 
         // 10) Info: somoy / tarikh / battery.
-        parseInfo(normalized)?.let { return ParsedCommand.Info(it) }
+        parseInfo(normalized, tokens)?.let { return ParsedCommand.Info(it) }
 
         // 11) Recents / notifications / back / home.
         if (tokens.size <= 5 && recentsPhrases.any { containsPhrase(tokens, it) }) {
@@ -349,7 +533,7 @@ object BanglaCommandParser {
             .replace(':', ' ')
 
     private fun tokenize(text: String): List<String> =
-        text.split(' ')
+        text.split(' ', ',')
             .map { it.trim('।', '.', '!', '?', ',', '"', '\'', '(', ')') }
             .filter { it.isNotEmpty() }
 
@@ -360,8 +544,12 @@ object BanglaCommandParser {
             changed = false
             for (prefix in politePrefixes) {
                 if (rest == prefix) return rest
-                if (rest.startsWith("$prefix ")) {
-                    rest = rest.removePrefix(prefix).trim()
+                // "bro Rahim..." ar "bro, Rahim..." duitai polite shuru.
+                val after = rest.removePrefix(prefix)
+                if (after.length < rest.length && after.isNotEmpty() &&
+                    after[0] in " ,।"
+                ) {
+                    rest = after.trimStart(' ', ',', '।')
                     changed = true
                 }
             }
@@ -373,22 +561,75 @@ object BanglaCommandParser {
     private fun containsPhrase(tokens: List<String>, phrase: String): Boolean =
         phraseIndex(tokens, phrase) >= 0
 
+    // Shesh shobde suffix lege thakte pare: "facebook-e", "chrome-ta",
+    // "ইউটিউবটা", "torch-ta" — asol shobdo + suffix holeo match.
+    private val tokenSuffixes = listOf(
+        "-e", "-te", "-ta", "-tay", "টায়", "টা", "তে", "এ", "tay", "ta", "te",
+    )
+
+    private fun tokenMatches(token: String, part: String, allowSuffix: Boolean): Boolean {
+        if (token == part) return true
+        if (!allowSuffix || part.length < 2) return false
+        return tokenSuffixes.any { token == part + it }
+    }
+
     private fun phraseIndex(tokens: List<String>, phrase: String): Int {
         val parts = phrase.split(' ')
         if (parts.size > tokens.size) return -1
         for (start in 0..tokens.size - parts.size) {
-            if (parts.indices.all { tokens[start + it] == parts[it] }) return start
+            if (parts.indices.all {
+                    tokenMatches(tokens[start + it], parts[it], it == parts.lastIndex)
+                }
+            ) {
+                return start
+            }
         }
         return -1
     }
 
+    /**
+     * "facebook kholo ar instagram kholo" / "torch on koro ar volume baraw":
+     * connector shoho duita alada kaj thakle ekta chupchap bad pore jabe,
+     * tai local na. Kintu "youtube e gaan ar kobita search" ek-i kaj —
+     * domain ekta, tai local thake.
+     */
     private fun hasTwoCommands(tokens: List<String>): Boolean {
         val connectors = setOf("আর", "ar", "এবং", "ebong", "and", "tarpor", "তারপর")
         if (tokens.none { it in connectors }) return false
-        val nav = backPhrases.any { containsPhrase(tokens, it) } ||
+        var signals = 0
+        if (backPhrases.any { containsPhrase(tokens, it) } ||
             homePhrases.any { containsPhrase(tokens, it) }
-        val open = tokens.any { it in openVerbs }
-        return nav && open
+        ) {
+            signals++
+        }
+        if (torchWords.any { containsPhrase(tokens, it) }) signals++
+        if (volumeWords.any { containsPhrase(tokens, it) } ||
+            tokens.any { it in setOf("silent", "সাইলেন্ট", "vibrate", "ভাইব্রেট", "mute", "মিউট") }
+        ) {
+            signals++
+        }
+        if (isAlarmCommand(tokens)) signals++
+        if (isTimerCommand(tokens)) signals++
+        val hasYouTube = tokens.any {
+            it.startsWith("ইউটিউব") || it.startsWith("youtube") || it == "yt"
+        }
+        if (hasYouTube) signals++
+        // Settings page prottekta alada signal ("wifi ar bluetooth settings").
+        signals += settingsPages.count { (_, aliases) ->
+            aliases.any { containsPhrase(tokens, it) }
+        }
+        if (tokens.any { it in setOf("কল", "call", "dial", "ডায়াল") }) signals++
+        if (recentsPhrases.any { containsPhrase(tokens, it) }) signals++
+        if (notificationPhrases.any { containsPhrase(tokens, it) }) signals++
+        if (reminderWords.any { containsPhrase(tokens, it) }) signals++
+        // App khola: kholar kotha shoho prottek chena app alada signal.
+        // YouTube search-e kholar kotha thake na bole query-r "ar" dhora pore na.
+        if (openVerbs.any { containsPhrase(tokens, it) }) {
+            signals += apps.count { candidate ->
+                candidate.aliases.any { alias -> containsPhrase(tokens, alias) }
+            }
+        }
+        return signals >= 2
     }
 
     /**
@@ -412,6 +653,10 @@ object BanglaCommandParser {
         }
         return null
     }
+
+    /** Routine naam-er ek-i key: choto case, Bangla digit English, space ekta. */
+    private fun routineKey(name: String): String =
+        normalize(name).replace(Regex("\\s+"), " ").trim()
 
     /** "sokal routine chalao" / "আমার সকাল রুটিনটা চালাও" theke naam. */
     private fun routineNameBefore(normalized: String, verbs: List<String>): String? {
@@ -441,8 +686,22 @@ object BanglaCommandParser {
 
     // ---- torch / volume ----
 
+    /** "50 jog 30", "৫০+৩০" type hisab kina (uttor AI debe). */
+    private fun isCalcExpression(tokens: List<String>, normalized: String): Boolean {
+        if (Regex("""\d\s*[+\-*/x]\s*\d""").containsMatchIn(normalized)) return true
+        val hasNumber = tokens.any { parseNumber(it) != null }
+        return hasNumber && calcOpWords.any { containsPhrase(tokens, it) }
+    }
+
     private fun parseTorch(tokens: List<String>): CoreAction.Torch? {
+        // Ghorer bati/light ba YouTube-er light phone-er torch na.
+        if (tokens.any { it in setOf("ঘর", "ঘরের", "ghor", "ghorer", "room") }) return null
+        if (tokens.any { it.startsWith("youtube") || it.startsWith("ইউটিউব") }) return null
         if (torchWords.none { containsPhrase(tokens, it) }) return null
+        // "light baraw" brightness, torch toggle na.
+        if (listOf("বাড়াও", "baraw", "কমাও", "komaw").any { containsPhrase(tokens, it) }) {
+            return null
+        }
         val on = onWords.any { containsPhrase(tokens, it) }
         val off = offWords.any { containsPhrase(tokens, it) }
         return when {
@@ -455,32 +714,69 @@ object BanglaCommandParser {
 
     private fun parseVolume(tokens: List<String>, normalized: String): CoreAction.Volume? {
         val hasVolumeWord = volumeWords.any { containsPhrase(tokens, it) }
+        // H6 fix: "youtube e silent video chalao" phone silent na — media/
+        // search context thakle silent/vibrate volume action hobe na,
+        // YouTube search-e jabe. Tar upor command-shape lagbe: choto bakko
+        // ba mode/koro/dao type shobdo, na hole jekono bakke "silent"
+        // shunlei phone silent hoye jeto.
+        val hasMediaContext = tokens.any {
+            it.startsWith("youtube") || it.startsWith("ইউটিউব") ||
+                it in setOf("video", "ভিডিও", "search", "সার্চ")
+        }
+        val modeShape = tokens.size <= 3 || tokens.any {
+            it in setOf(
+                "mode", "মোড", "koro", "করো", "dao", "দাও", "kore", "করে",
+                "chalu", "চালু", "rakho", "রাখো",
+            )
+        }
         // Silent / vibrate / ring: volume shobdo na thakleo chole.
-        if (containsPhrase(tokens, "সাইলেন্ট") || containsPhrase(tokens, "silent")) {
+        if (!hasMediaContext && modeShape &&
+            (containsPhrase(tokens, "সাইলেন্ট") || containsPhrase(tokens, "silent"))
+        ) {
             return CoreAction.Volume(VolumeMode.SILENT)
         }
-        if (containsPhrase(tokens, "ভাইব্রেট") || containsPhrase(tokens, "vibrate") ||
-            containsPhrase(tokens, "vibration")
+        if (!hasMediaContext && modeShape &&
+            (containsPhrase(tokens, "ভাইব্রেট") || containsPhrase(tokens, "vibrate") ||
+                containsPhrase(tokens, "vibration"))
         ) {
             return CoreAction.Volume(VolumeMode.VIBRATE)
         }
-        if (containsPhrase(tokens, "রিং চালু") || containsPhrase(tokens, "ring chalu") ||
-            containsPhrase(tokens, "রিংটোন চালু") || containsPhrase(tokens, "normal mode")
+        if (!hasMediaContext &&
+            (containsPhrase(tokens, "রিং চালু") || containsPhrase(tokens, "ring chalu") ||
+                containsPhrase(tokens, "রিংটোন চালু") || containsPhrase(tokens, "normal mode") ||
+                containsPhrase(tokens, "ringtone chalu"))
         ) {
             return CoreAction.Volume(VolumeMode.NORMAL)
         }
-        if (!hasVolumeWord) return null
-        if (containsPhrase(tokens, "মিউট") || containsPhrase(tokens, "mute") ||
-            containsPhrase(tokens, "শব্দ বন্ধ") || containsPhrase(tokens, "আওয়াজ বন্ধ") ||
-            containsPhrase(tokens, "sound bondho") || containsPhrase(tokens, "sound off")
+        // Sudhu "mute koro" / "unmute koro"-o volume kaj (silent-er moto),
+        // kintu media/search context-e na.
+        if (!hasMediaContext && modeShape &&
+            (containsPhrase(tokens, "মিউট") || containsPhrase(tokens, "mute"))
         ) {
             return CoreAction.Volume(VolumeMode.MUTE)
         }
-        if (containsPhrase(tokens, "আনমিউট") || containsPhrase(tokens, "unmute") ||
-            containsPhrase(tokens, "শব্দ চালু") || containsPhrase(tokens, "আওয়াজ চালু") ||
+        if (!hasMediaContext && modeShape &&
+            (containsPhrase(tokens, "আনমিউট") || containsPhrase(tokens, "unmute"))
+        ) {
+            return CoreAction.Volume(VolumeMode.UNMUTE)
+        }
+        if (!hasVolumeWord) return null
+        if (containsPhrase(tokens, "শব্দ বন্ধ") || containsPhrase(tokens, "আওয়াজ বন্ধ") ||
+            containsPhrase(tokens, "sound bondho") || containsPhrase(tokens, "sound off") ||
+            containsPhrase(tokens, "volume bondho") || containsPhrase(tokens, "ভলিউম বন্ধ") ||
+            containsPhrase(tokens, "shobdo bondho") || containsPhrase(tokens, "awaz bondho")
+        ) {
+            return CoreAction.Volume(VolumeMode.MUTE)
+        }
+        if (containsPhrase(tokens, "শব্দ চালু") || containsPhrase(tokens, "আওয়াজ চালু") ||
             containsPhrase(tokens, "sound chalu") || containsPhrase(tokens, "sound on")
         ) {
             return CoreAction.Volume(VolumeMode.UNMUTE)
+        }
+        if (containsPhrase(tokens, "sound normal") || containsPhrase(tokens, "volume normal") ||
+            containsPhrase(tokens, "normal koro")
+        ) {
+            return CoreAction.Volume(VolumeMode.NORMAL)
         }
         // Percent: "volume 50 percent", "ভলিউম ৮০%", "volume full", "অর্ধেক".
         val percent = when {
@@ -509,6 +805,67 @@ object BanglaCommandParser {
         return null
     }
 
+    /**
+     * Brightness baraw/komaw: Display settings page khule dey.
+     * "alo jalao/nibhao" ekhane ashe na (ambiguous, AI) — sudhu
+     * baraw/komaw type kotha ba sposhto brightness/screen-alo shobdo.
+     */
+    private fun parseBrightness(tokens: List<String>): CoreAction.OpenSettings? {
+        if (tokens.any { it.startsWith("youtube") || it.startsWith("ইউটিউব") }) return null
+        // "home screen-e jao" nav, brightness na.
+        if (tokens.any { it in setOf("home", "হোম", "back", "ব্যাক") }) return null
+        val explicit = brightnessWords.dropLast(2).any { containsPhrase(tokens, it) }
+        val aloWord = containsPhrase(tokens, "আলো") || containsPhrase(tokens, "alo")
+        if (!explicit && !aloWord) return null
+        val adjustWords = listOf(
+            "বাড়াও", "বাড়ান", "baraw", "baran", "কমাও", "কমান", "komaw", "koman",
+            "বেশি", "beshi", "কম", "kom", "full", "ফুল", "half", "অর্ধেক",
+            "খোলো", "kholo", "open", "দেখাও", "dekhao", "settings", "সেটিংস",
+            "করো", "koro",
+        )
+        val hasAdjust = adjustWords.any { containsPhrase(tokens, it) } ||
+            tokens.any { parseNumber(it) != null }
+        // "alo baraw" hobe, kintu sudhu "alo" ba "alo jalao" hobe na.
+        if (explicit && (hasAdjust || tokens.size <= 3)) {
+            return CoreAction.OpenSettings(SettingsPage.DISPLAY)
+        }
+        if (aloWord && adjustWords.take(16).any { containsPhrase(tokens, it) }) {
+            return CoreAction.OpenSettings(SettingsPage.DISPLAY)
+        }
+        return null
+    }
+
+    /**
+     * Reminder: "X minute por mone koriye dio" -> timer;
+     * "sokal 7tay oshudh khete mone koriye dio" -> alarm, label "oshudh khete".
+     * Porso (day-after) ba somoy chara hole null -> AI.
+     */
+    private fun parseReminder(tokens: List<String>): CoreAction? {
+        if (tokens.any { it in setOf("পরশু", "porso", "porshu") }) return null
+        val relative = tokens.any { it in setOf("পর", "পরে", "por", "pore") }
+        if (relative) {
+            parseTimer(tokens)?.let { return it }
+        }
+        val alarm = parseAlarm(tokens) ?: return null
+        if (!alarm.label.isNullOrBlank()) return alarm
+        val drop = setOf(
+            "মনে", "করিয়ে", "করাও", "করা", "দিও", "দাও", "করো", "রিমাইন্ডার",
+            "mone", "koriye", "korao", "koro", "dio", "dao", "reminder", "remind",
+            "অ্যালার্ম", "alarm", "এলার্ম", "set", "সেট",
+            "ভোর", "ভোরে", "bhor", "bhore", "সকাল", "সকালে", "sokal", "sokale", "দুপুর", "দুপুরে",
+            "dupur", "dupure", "বিকাল", "বিকালে", "বিকেল", "bikal", "bikel", "bikale", "সন্ধ্যা",
+            "সন্ধ্যায়", "sondha", "shondha", "sondhay", "shondhay", "রাত", "রাতে", "rat", "rate",
+            "টা", "টায়", "তে", "এ", "e", "te", "tay", "ta", "মিনিট", "minute",
+            "minutes", "min", "ঘণ্টা", "ghonta", "সাড়ে", "share", "sare",
+            "সোয়া", "shoa", "soa", "পৌনে", "poune", "আমাকে", "amake", "please",
+        )
+        val label = tokens
+            .filter { it !in drop && parseNumber(it) == null }
+            .joinToString(" ")
+            .takeIf { it.isNotBlank() && it.split(' ').size <= 5 }
+        return alarm.copy(label = label)
+    }
+
     // ---- alarm / timer ----
 
     private fun isAlarmCommand(tokens: List<String>): Boolean =
@@ -526,12 +883,12 @@ object BanglaCommandParser {
      */
     private fun parseAlarm(tokens: List<String>): CoreAction.SetAlarm? {
         val period = when {
-            listOf("ভোর", "ভোরে", "bhor").any { containsPhrase(tokens, it) } -> "bhor"
-            listOf("সকাল", "সকালে", "sokal").any { containsPhrase(tokens, it) } -> "sokal"
-            listOf("দুপুর", "দুপুরে", "dupur").any { containsPhrase(tokens, it) } -> "dupur"
-            listOf("বিকাল", "বিকালে", "বিকেল", "bikal", "bikel").any { containsPhrase(tokens, it) } -> "bikal"
-            listOf("সন্ধ্যা", "সন্ধ্যায়", "sondha", "shondha").any { containsPhrase(tokens, it) } -> "sondha"
-            listOf("রাত", "rat", "রাতে").any { containsPhrase(tokens, it) } -> "rat"
+            listOf("ভোর", "ভোরে", "bhor", "bhore").any { containsPhrase(tokens, it) } -> "bhor"
+            listOf("সকাল", "সকালে", "sokal", "sokale").any { containsPhrase(tokens, it) } -> "sokal"
+            listOf("দুপুর", "দুপুরে", "dupur", "dupure").any { containsPhrase(tokens, it) } -> "dupur"
+            listOf("বিকাল", "বিকালে", "বিকেল", "বিকেলে", "bikal", "bikel", "bikale", "bikele").any { containsPhrase(tokens, it) } -> "bikal"
+            listOf("সন্ধ্যা", "সন্ধ্যায়", "sondha", "shondha", "sondhay", "shondhay").any { containsPhrase(tokens, it) } -> "sondha"
+            listOf("রাত", "rat", "রাতে", "rate").any { containsPhrase(tokens, it) } -> "rat"
             else -> null
         }
 
@@ -544,7 +901,9 @@ object BanglaCommandParser {
             containsPhrase(tokens, "দেড়টা") || containsPhrase(tokens, "দেড়টায়") || containsPhrase(tokens, "derta") || containsPhrase(tokens, "dertay") -> {
                 hour = 1; minute = 30; minuteSet = true
             }
-            containsPhrase(tokens, "আড়াইটা") || containsPhrase(tokens, "আড়াইটায়") || containsPhrase(tokens, "araita") -> {
+            containsPhrase(tokens, "আড়াইটা") || containsPhrase(tokens, "আড়াইটায়") ||
+                containsPhrase(tokens, "araita") || containsPhrase(tokens, "araitay") ||
+                containsPhrase(tokens, "arai tay") -> {
                 hour = 2; minute = 30; minuteSet = true
             }
             else -> {
@@ -614,8 +973,9 @@ object BanglaCommandParser {
                     .filter { parseNumber(it) == null }
                     .filter {
                         it !in setOf(
-                            "সকাল", "sokal", "রাত", "rat", "দুপুর", "dupur",
-                            "বিকাল", "bikal", "সন্ধ্যা", "sondha", "ভোর", "bhor",
+                            "সকাল", "sokal", "sokale", "রাত", "rat", "rate",
+                            "দুপুর", "dupur", "dupure", "বিকাল", "bikal", "bikale",
+                            "সন্ধ্যা", "sondha", "sondhay", "ভোর", "bhor", "bhore",
                         )
                     }
                     .joinToString(" ")
@@ -635,6 +995,18 @@ object BanglaCommandParser {
         val minuteUnits = setOf("মিনিট", "minute", "minutes", "min")
         val secondUnits = setOf("সেকেন্ড", "second", "seconds", "sec")
 
+        // Jora lekha unit: "10minute", "৫মিনিট" (digit English hoye ashe).
+        val attached = Regex("""^(\d+)(minute|minutes|min|second|seconds|sec|ghonta|hour|hours|মিনিট|সেকেন্ড|ঘণ্টা|ঘন্টা)$""")
+        for (token in tokens) {
+            val match = attached.matchEntire(token) ?: continue
+            val unitSeconds = when (match.groupValues[2]) {
+                "ghonta", "hour", "hours", "ঘণ্টা", "ঘন্টা" -> 3600
+                "second", "seconds", "sec", "সেকেন্ড" -> 1
+                else -> 60
+            }
+            totalSeconds += match.groupValues[1].toInt() * unitSeconds
+            found = true
+        }
         for ((index, token) in tokens.withIndex()) {
             val unitSeconds = when {
                 hourUnits.any { token == it || token.startsWith(it) } -> 3600
@@ -700,6 +1072,12 @@ object BanglaCommandParser {
         )
         for ((page, aliases) in settingsPages) {
             if (aliases.none { containsPhrase(tokens, it) }) continue
+            // "battery koto koro/dekhao" proshno, settings page na — Info.
+            if (page == SettingsPage.BATTERY &&
+                tokens.any { it in setOf("koto", "কত", "percent", "পারসেন্ট", "level", "লেভেল") }
+            ) {
+                continue
+            }
             // Sound page volume-er sathe guliye jete pare: sudhu settings
             // shobdo thaklei sound page.
             if (page == SettingsPage.SOUND && !hasSettingsWord) continue
@@ -718,6 +1096,16 @@ object BanglaCommandParser {
             "কল", "call", "ফোন", "phone", "dial", "ডায়াল",
         )
         if (tokens.none { it in callWords }) return null
+        // Call history / missed call / silent mode dial na.
+        if (tokens.any {
+                it in setOf(
+                    "history", "হিস্ট্রি", "missed", "recent",
+                    "silent", "সাইলেন্ট", "vibrate", "ভাইব্রেট", "mute", "মিউট",
+                )
+            }
+        ) {
+            return null
+        }
 
         // Number: digit-gulo jora dile 5+ digit hole setai number.
         val digitTokens = tokens.filter { token ->
@@ -732,6 +1120,7 @@ object BanglaCommandParser {
         val drop = callWords + openVerbs + setOf(
             "দাও", "dao", "করো", "koro", "করুন", "korun", "কে", "ke", "কাছে",
             "নম্বরে", "number", "number-e", "numbere", "তে", "e", "please",
+            "to", "তো", "ta", "টা", "ekhon", "এখন",
         )
         val nameParts = tokens.indices
             .filter { tokens[it] !in drop }
@@ -745,30 +1134,36 @@ object BanglaCommandParser {
         return CoreAction.Dial(nameParts.joinToString(" "))
     }
 
-    private fun parseInfo(normalized: String): InfoKind? = when {
-        listOf(
-            "কয়টা বাজে", "কয়টা বাজে", "সময় কত", "koyta baje", "shomoy koto",
-            "somoy koto", "time koto", "এখন কয়টা",
-        ).any { it in normalized } -> InfoKind.TIME
-        listOf(
-            "তারিখ কত", "আজকে তারিখ", "আজ তারিখ", "tarikh koto", "ajke tarikh",
-            "date koto", "আজকে কত তারিখ",
-        ).any { it in normalized } -> InfoKind.DATE
-        listOf(
-            "ব্যাটারি কত", "battery koto", "চার্জ কত", "charge koto",
-            "ব্যাটারি পারসেন্ট", "battery percent",
-        ).any { it in normalized } -> InfoKind.BATTERY
-        else -> null
+    private fun parseInfo(normalized: String, tokens: List<String>): InfoKind? {
+        // Kalke/porso-r tarikh ajker uttore hobe na — AI-te jabe.
+        // "aj ki bar" (weekday) -o ekhane nai, DATE uttore bar thake na.
+        if (tokens.any {
+                it in setOf("কালকে", "কাল", "আগামীকাল", "পরশু", "kalke", "kal", "porso")
+            }
+        ) {
+            return null
+        }
+        return when {
+            // Token phrase match: substring hole "somoy kotokhon"-e
+            // "somoy koto" lege giye vul TIME uttor hoto.
+            timeInfoPhrases.any { containsPhrase(tokens, it) } -> InfoKind.TIME
+            dateInfoPhrases.any { containsPhrase(tokens, it) } -> InfoKind.DATE
+            batteryInfoPhrases.any { containsPhrase(tokens, it) } -> InfoKind.BATTERY
+            else -> null
+        }
     }
 
     private fun parseOpenApp(tokens: List<String>, normalized: String): CoreAction.OpenApp? {
-        // Negation: "youtube kholo na" local na.
-        if ("na" in tokens || "না" in tokens) return null
+        // Negation agei (3c) dhora hoy, ekhane-o rakha holo nirapottay.
+        if (tokens.any { it in negationWords }) return null
         val hasOpenVerb = openVerbs.any { containsPhrase(tokens, it) }
         val app = apps.firstOrNull { candidate ->
             candidate.aliases.any { alias -> containsPhrase(tokens, alias) }
         } ?: return null
-        val bareName = app.aliases.any { it == normalized }
+        val bareName = app.aliases.any { alias ->
+            normalized == alias ||
+                tokenSuffixes.any { normalized == alias + it }
+        }
         return if (hasOpenVerb || bareName) {
             CoreAction.OpenApp(app.packageName, app.appName)
         } else {

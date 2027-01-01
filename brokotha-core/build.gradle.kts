@@ -16,8 +16,8 @@ android {
         applicationId = "com.brokotha.app"
         minSdk = 26
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.3.0"
+        versionCode = 6
+        versionName = "0.4.1"
 
         // Shudhu arm64-v8a: Vivo Y21 (Helio P35) arm64, tai etai target.
         // armeabi-v7a jog korle sherpa-onnx native .so abar ~15-17 MB raw
@@ -96,7 +96,7 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 }
 
-// Copy the release APK to <root>/dist/voxa-0.3.0.apk so the existing
+// Copy the release APK to <root>/dist/voxa-0.4.0.apk so the existing
 // release workflow publishes it from dist/* alongside the other APK.
 tasks.matching { it.name == "assembleRelease" }.configureEach {
     doLast {
@@ -104,6 +104,6 @@ tasks.matching { it.name == "assembleRelease" }.configureEach {
             .file("outputs/apk/release/brokotha-core-release.apk").get().asFile
         val distDir = rootProject.layout.projectDirectory.dir("dist").asFile
         distDir.mkdirs()
-        apk.copyTo(distDir.resolve("voxa-0.3.0.apk"), overwrite = true)
+        apk.copyTo(distDir.resolve("voxa-0.4.0.apk"), overwrite = true)
     }
 }
